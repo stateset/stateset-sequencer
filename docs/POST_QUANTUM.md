@@ -76,7 +76,34 @@ anchoring RPC and webhook endpoints before enabling the profile. rustls has no
 P-384 + ML-KEM-1024 hybrid group yet, so none is offered.
 
 Inbound TLS is terminated by whatever fronts the sequencer. Its key exchange
-is configured there, not in this process.
+is configured there, not in this process, and the security profile does not
+change it.
+
+### Inbound TLS under `cnsa-2.0`
+
+The manifests in `k8s/ingress.yaml` and the Helm chart leave the ingress
+controller's TLS settings at their defaults, which negotiate X25519 or P-256
+and issue a P-256 or RSA-2048 certificate. None of that is CNSA. To match the
+profile at the edge:
+
+- **Key exchange.** Restrict the controller to ML-KEM-1024 and P-384. With
+  ingress-nginx this is the controller ConfigMap, not an Ingress annotation:
+  `ssl-protocols: "TLSv1.3"` and
+  `ssl-ecdh-curve: "MLKEM1024:SecP384r1MLKEM1024:secp384r1"`. The ML-KEM
+  groups need a controller built against OpenSSL 3.5 or later; on an older
+  build, use `secp384r1` alone (CNSA 1.0) until it is upgraded.
+- **Cipher suite.** Allow only `TLS_AES_256_GCM_SHA384`.
+- **Certificate.** Request a P-384 key from cert-manager with
+  `cert-manager.io/private-key-algorithm: ECDSA` and
+  `cert-manager.io/private-key-size: "384"` on the Ingress. The issuing CA's
+  chain must be P-384 or RSA-3072 as well; a public CA may not offer that.
+- **Clients.** The sequencer's own outbound profile offers only ML-KEM-1024
+  and P-384, and so does a `cnsa-2.0` client, so an edge left at its defaults
+  that does not enable P-384 will refuse them.
+
+Verify the result with
+`openssl s_client -connect HOST:443 -groups MLKEM1024` (OpenSSL 3.5+) and
+confirm that `-groups X25519` fails.
 
 ## What the `cnsa-2.0` profile does not cover
 
