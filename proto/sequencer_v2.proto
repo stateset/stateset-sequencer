@@ -63,12 +63,21 @@ enum SignatureScheme {
   SIGNATURE_SCHEME_ED25519 = 1;
   SIGNATURE_SCHEME_ML_DSA_65 = 2;
   SIGNATURE_SCHEME_ED25519_ML_DSA_65 = 3;
+  // CNSA 2.0 (NIST category 5) schemes.
+  SIGNATURE_SCHEME_ML_DSA_87 = 4;
+  SIGNATURE_SCHEME_ED25519_ML_DSA_87 = 5;
+  // Reserved for clients that sign with SLH-DSA. This sequencer does not
+  // verify SLH-DSA and rejects both values.
+  SIGNATURE_SCHEME_SLH_DSA_SHA2_128S = 6;
+  SIGNATURE_SCHEME_ED25519_SLH_DSA_SHA2_128S = 7;
 }
 
 // SignatureBundle carries legacy, PQ, or hybrid signature material.
 message SignatureBundle {
   bytes ed25519_signature = 1;
   bytes ml_dsa_65_signature = 2;
+  // Post-quantum signature for schemes above ML-DSA-65 (ML-DSA-87).
+  bytes pq_signature = 3;
 }
 
 // KeyAlgorithm identifies the concrete key algorithm or hybrid bundle.
@@ -80,6 +89,14 @@ enum KeyAlgorithm {
   KEY_ALGORITHM_ML_KEM_768 = 4;
   KEY_ALGORITHM_ED25519_ML_DSA_65 = 5;
   KEY_ALGORITHM_X25519_ML_KEM_768 = 6;
+  // CNSA 2.0 (NIST category 5) algorithms.
+  KEY_ALGORITHM_ML_DSA_87 = 7;
+  KEY_ALGORITHM_ML_KEM_1024 = 8;
+  KEY_ALGORITHM_ED25519_ML_DSA_87 = 9;
+  KEY_ALGORITHM_X25519_ML_KEM_1024 = 10;
+  // Reserved; rejected by this sequencer.
+  KEY_ALGORITHM_SLH_DSA_SHA2_128S = 11;
+  KEY_ALGORITHM_ED25519_SLH_DSA_SHA2_128S = 12;
 }
 
 // PublicKeyBundle carries algorithm-aware public key material.
@@ -88,12 +105,18 @@ message PublicKeyBundle {
   bytes ml_dsa_65_public_key = 2;
   bytes x25519_public_key = 3;
   bytes ml_kem_768_public_key = 4;
+  // Post-quantum signing key for algorithms above ML-DSA-65 (ML-DSA-87).
+  bytes pq_signing_public_key = 5;
+  // Post-quantum encryption key for algorithms above ML-KEM-768 (ML-KEM-1024).
+  bytes pq_encryption_public_key = 6;
 }
 
 // ProofOfPossessionBundle carries proof-of-possession signatures for a key bundle.
 message ProofOfPossessionBundle {
   bytes ed25519_pop = 1;
   bytes ml_dsa_65_pop = 2;
+  // Proof of possession made with the key in pq_signing_public_key.
+  bytes pq_pop = 3;
 }
 
 // KeyWrapScheme identifies how a payload DEK is wrapped for a recipient.
@@ -102,6 +125,9 @@ enum KeyWrapScheme {
   KEY_WRAP_SCHEME_X25519_HKDF_SHA256 = 1;
   KEY_WRAP_SCHEME_ML_KEM_768 = 2;
   KEY_WRAP_SCHEME_X25519_ML_KEM_768 = 3;
+  // CNSA 2.0 (NIST category 5) key wrapping.
+  KEY_WRAP_SCHEME_ML_KEM_1024 = 4;
+  KEY_WRAP_SCHEME_X25519_ML_KEM_1024 = 5;
 }
 
 // KeyWrapParams generalizes payload key wrapping beyond legacy HPKE-only profiles.
@@ -119,6 +145,8 @@ message RecipientKeyWrap {
   bytes ml_kem_ciphertext = 4;
   bytes wrap_nonce = 5;
   bytes wrapped_key = 6;
+  // KEM ciphertext for schemes above ML-KEM-768 (ML-KEM-1024).
+  bytes pq_kem_ciphertext = 7;
 }
 
 // ============================================================================

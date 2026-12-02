@@ -731,11 +731,28 @@ impl<R: AgentKeyRegistry> VesSequencer<R> {
         encrypted: &PayloadEncrypted,
     ) -> Option<VesRejectedEvent> {
         const EXPECTED_AEAD: &str = "AES-256-GCM";
-        // Accepted HPKE modes: legacy "base" and PQC "hybrid-base" / "pqc-base"
-        const ACCEPTED_HPKE_MODES: &[&str] = &["base", "hybrid-base", "pqc-base"];
+        // Accepted HPKE modes: legacy "base", ML-KEM-768 "hybrid-base" /
+        // "pqc-base", and the ML-KEM-1024 modes the client emits.
+        const ACCEPTED_HPKE_MODES: &[&str] = &[
+            "base",
+            "hybrid-base",
+            "pqc-base",
+            "hybrid-agile",
+            "pqc-agile",
+            "hybrid-cnsa2",
+            "pqc-cnsa2",
+        ];
         // Accepted KEM algorithms: legacy X25519, hybrid, and PQC-strict
-        const ACCEPTED_HPKE_KEMS: &[&str] = &["X25519-HKDF-SHA256", "x25519+mlkem768", "mlkem768"];
-        const EXPECTED_HPKE_KDF: &str = "HKDF-SHA256";
+        const ACCEPTED_HPKE_KEMS: &[&str] = &[
+            "X25519-HKDF-SHA256",
+            "x25519+mlkem768",
+            "mlkem768",
+            "x25519+mlkem1024",
+            "mlkem1024",
+        ];
+        // SHA-384 is the CNSA 2.0 derivation; the profile check below decides
+        // which of these a given deployment admits.
+        const ACCEPTED_HPKE_KDFS: &[&str] = &["HKDF-SHA256", "HKDF-SHA384"];
         const RECIPIENT_ENC_SIZE: usize = 32;
         const RECIPIENT_CT_SIZE: usize = 48;
 
@@ -759,11 +776,11 @@ impl<R: AgentKeyRegistry> VesSequencer<R> {
                 Ok(bytes)
             };
 
-        // Accept enc_version 1 (legacy), 2 (hybrid), 3 (strict)
-        if encrypted.enc_version == 0 || encrypted.enc_version > 3 {
+        // Accept enc_version 1 (legacy), 2 (hybrid), 3 (strict), 4 (ML-KEM-1024)
+        if encrypted.enc_version == 0 || encrypted.enc_version > 4 {
             return Some(reject(
                 "payload_encrypted.enc_version",
-                "enc_version must be 1, 2, or 3".to_string(),
+                "enc_version must be 1, 2, 3, or 4".to_string(),
             ));
         }
 
@@ -791,10 +808,10 @@ impl<R: AgentKeyRegistry> VesSequencer<R> {
             ));
         }
 
-        if encrypted.hpke.kdf != EXPECTED_HPKE_KDF {
+        if !ACCEPTED_HPKE_KDFS.contains(&encrypted.hpke.kdf.as_str()) {
             return Some(reject(
                 "payload_encrypted.hpke.kdf",
-                format!("hpke.kdf must be {}", EXPECTED_HPKE_KDF),
+                format!("hpke.kdf must be one of: {}", ACCEPTED_HPKE_KDFS.join(", ")),
             ));
         }
 
@@ -814,11 +831,24 @@ impl<R: AgentKeyRegistry> VesSequencer<R> {
                 ))
             }
         };
-        if let Err(error) = crate::crypto::pqc_encrypt::validate_wrap_scheme_for_profile(
+        match crate::crypto::pqc_encrypt::validate_wrap_scheme_for_profile(
             &encrypted_value,
             &self.security_profile,
         ) {
-            return Some(reject("payload_encrypted", error.to_string()));
+            Err(error) => return Some(reject("payload_encrypted", error.to_string())),
+            // The recipient entries below are X25519-shaped (a 32-byte
+            // encapsulated key and a 48-byte wrapped DEK). A payload that
+            // declares an ML-KEM wrap cannot carry its ciphertext in them, so
+            // accepting one would record a post-quantum label over material
+            // that is not post-quantum.
+            Ok(scheme) if scheme.is_pqc() => {
+                return Some(reject(
+                    "payload_encrypted.recipients",
+                    "ML-KEM recipient key wraps are not supported for encrypted payloads"
+                        .to_string(),
+                ))
+            }
+            Ok(_) => {}
         }
 
         let nonce = match decode_base64("payload_encrypted.nonce_b64u", &encrypted.nonce_b64u) {
@@ -2542,6 +2572,66 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn validate_event_rejects_ml_kem_label_over_x25519_recipients() {
+        // An X25519-wrapped payload relabelled as ML-KEM-1024 must not be
+        // stored as post-quantum under any profile.
+        for profile in ["legacy", "hybrid", "pqc-strict", "cnsa-2.0"] {
+            let signing_key = AgentSigningKey::generate();
+            let mut payload_encrypted = valid_payload_encrypted();
+            payload_encrypted.enc_version = 4;
+            payload_encrypted.hpke.mode = "pqc-cnsa2".to_string();
+            payload_encrypted.hpke.kem = "mlkem1024".to_string();
+            payload_encrypted.hpke.kdf = "HKDF-SHA384".to_string();
+            let event = build_encrypted_event(&signing_key, payload_encrypted);
+
+            let registry = Arc::new(InMemoryAgentKeyRegistry::new());
+            register_key(&registry, &event, &signing_key).await;
+            let sequencer = sequencer(registry, false).with_security_profile(profile);
+
+            let rejection = sequencer
+                .validate_event(&event)
+                .await
+                .unwrap_or_else(|| panic!("expected rejection under {profile}"));
+            match rejection.reason {
+                VesRejectionReason::SchemaValidation(field) => {
+                    assert_eq!(field, "payload_encrypted.recipients", "{profile}")
+                }
+                other => panic!("unexpected rejection under {profile}: {other:?}"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn validate_event_rejects_legacy_scheme_under_cnsa2_profile() {
+        let signing_key = AgentSigningKey::generate();
+        let event = VesEventEnvelope::new_plaintext(
+            TenantId::new(),
+            StoreId::new(),
+            AgentId::new(),
+            AgentKeyId::default(),
+            EntityType::order(),
+            "order-123",
+            EventType::from(EventType::ORDER_CREATED),
+            serde_json::json!({"amount": 100}),
+            &signing_key,
+        );
+
+        let registry = Arc::new(InMemoryAgentKeyRegistry::new());
+        register_key(&registry, &event, &signing_key).await;
+        let sequencer = sequencer(registry, false).with_security_profile("cnsa-2.0");
+
+        let rejection = sequencer
+            .validate_event(&event)
+            .await
+            .expect("expected rejection");
+        assert!(matches!(
+            rejection.reason,
+            VesRejectionReason::InvalidSignature
+        ));
+        assert!(rejection.message.contains("cnsa-2.0 profile"));
+    }
+
+    #[tokio::test]
     async fn validate_event_rejects_padded_tag_in_strict_mode() {
         let signing_key = AgentSigningKey::generate();
         let mut payload_encrypted = valid_payload_encrypted();
@@ -2684,6 +2774,7 @@ mod tests {
         changed_bundle.agent_signature_bundle = Some(ParsedSignatureBundle {
             ed25519_signature: Some(vec![1; 64]),
             ml_dsa_65_signature: None,
+            pq_signature: None,
         });
         assert!(!VesSequencer::<InMemoryAgentKeyRegistry>::is_exact_replay(
             &existing,

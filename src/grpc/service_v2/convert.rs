@@ -237,6 +237,7 @@ pub(crate) fn to_proto_event(event: &SequencedVesEvent) -> Result<SequencedEvent
             .map(|bundle| SignatureBundle {
                 ed25519_signature: bundle.ed25519_signature.clone().unwrap_or_default(),
                 ml_dsa_65_signature: bundle.ml_dsa_65_signature.clone().unwrap_or_default(),
+                pq_signature: bundle.pq_signature.clone().unwrap_or_default(),
             });
 
     // Receipt PQC signature fields — populated when apply_receipt_signature is called
@@ -295,6 +296,7 @@ pub(crate) fn apply_receipt_signature(
         event.receipt_signature_bundle = Some(SignatureBundle {
             ed25519_signature: bundle.ed25519_signature.clone().unwrap_or_default(),
             ml_dsa_65_signature: bundle.ml_dsa_65_signature.clone().unwrap_or_default(),
+            pq_signature: bundle.pq_signature.clone().unwrap_or_default(),
         });
     }
 }
@@ -448,8 +450,8 @@ pub(crate) fn from_proto_event(proto: &EventEnvelope) -> Result<VesEventEnvelope
     let sig_scheme = DomainSignatureScheme::from_i32(proto.agent_signature_scheme);
 
     let agent_signature: [u8; 64] = match sig_scheme {
-        // For PQC-strict (ML-DSA-65 only), the legacy field may be empty
-        DomainSignatureScheme::MlDsa65 => {
+        // For PQC-only schemes, the legacy Ed25519 field may be empty
+        DomainSignatureScheme::MlDsa65 | DomainSignatureScheme::MlDsa87 => {
             if proto.agent_signature.is_empty() {
                 [0u8; 64]
             } else {
@@ -486,6 +488,11 @@ pub(crate) fn from_proto_event(proto: &EventEnvelope) -> Result<VesEventEnvelope
                     None
                 } else {
                     Some(bundle.ml_dsa_65_signature.clone())
+                },
+                pq_signature: if bundle.pq_signature.is_empty() {
+                    None
+                } else {
+                    Some(bundle.pq_signature.clone())
                 },
             });
 

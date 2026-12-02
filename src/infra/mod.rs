@@ -34,6 +34,7 @@ mod schema_validation;
 mod secrets;
 mod settlement_worker;
 pub mod sqlite;
+pub mod tls;
 mod traits;
 mod ves_commitment;
 mod ves_compliance;

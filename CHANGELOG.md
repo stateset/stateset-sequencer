@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `cnsa-2.0` security profile. It accepts only ML-DSA-87 agent signatures and
+  ML-DSA-87 / ML-KEM-1024 key registrations, with no Ed25519 or X25519
+  hybrids, and signs receipts with ML-DSA-87. See
+  `docs/POST_QUANTUM.md`.
+- ML-DSA-87 verification, receipt signing and proof of possession, with the
+  wire identifiers and `pq_*` bundle fields the stateset-icommerce client
+  already sends. Known-answer tests pin the key, proof and signature to the
+  client implementation.
+- Outbound TLS offers a post-quantum key exchange first: X25519MLKEM768 by
+  default. Under `cnsa-2.0` it offers only ML-KEM-1024 and P-384, with
+  AES-256-GCM-SHA384 cipher suites.
+- The startup log reports the fingerprint of the ML-DSA receipt key.
+
+### Changed
+
+- `pqc-strict` accepts ML-DSA-87 and ML-KEM-1024 as well as ML-DSA-65 and
+  ML-KEM-768.
+- `ml-dsa` 0.1.0-rc.8 to 0.1.1 and `ml-kem` 0.3.0-rc.1 to 0.3.2, the first
+  stable releases.
+
+### Fixed
+
+- REST ingestion accepts an empty `agent_signature` for post-quantum-only
+  events, as gRPC already did. The ML-DSA signature is read from the signature
+  bundle.
+- A signature scheme or key algorithm identifier the sequencer does not
+  implement was read as legacy Ed25519. A client that registered an ML-DSA-87
+  key, or signed with a hybrid ML-DSA-87 scheme, was accepted on its Ed25519
+  component alone, with no post-quantum check. Unknown identifiers are now
+  rejected.
+- gRPC key registration did not apply the security profile, so a deployment
+  under `hybrid` or `pqc-strict` still registered Ed25519-only keys over gRPC.
+- REST signature bundles sent as hex strings failed to parse; only byte arrays
+  were accepted.
+- A post-quantum profile on a build without the `pqc` feature now fails at
+  startup instead of on the first receipt.
+
 ## [0.10.1] - 2026-09-23
 
 ### Added

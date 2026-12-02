@@ -1,0 +1,98 @@
+# Post-quantum security profiles
+
+The sequencer verifies agent signatures, checks key registrations and signs
+receipts according to one security profile, set with
+`VES_SEQUENCER_SECURITY_PROFILE`. The default is `legacy`.
+
+| Profile | Agent signatures accepted | Key algorithms accepted | Receipt signature |
+|---------|---------------------------|-------------------------|-------------------|
+| `legacy` | any supported scheme | any supported algorithm | Ed25519 |
+| `hybrid` | any scheme with an ML-DSA component | any algorithm with an ML-DSA or ML-KEM component | Ed25519 + ML-DSA-65 |
+| `pqc-strict` | ML-DSA-65 or ML-DSA-87, no classical component | ML-DSA or ML-KEM only | ML-DSA-65 |
+| `cnsa-2.0` | ML-DSA-87 only | ML-DSA-87 or ML-KEM-1024 only | ML-DSA-87 |
+
+`cnsa-2.0` admits only the parameter sets NSA's Commercial National Security
+Algorithm Suite 2.0 names: ML-DSA-87 (FIPS 204) for signatures and ML-KEM-1024
+(FIPS 203) for key establishment. ML-DSA-65 and ML-KEM-768 are refused under
+it, and so are the Ed25519 + ML-DSA-87 and X25519 + ML-KEM-1024 hybrids: NSA's
+advisory *Immediate Actions to Push Toward Post-Quantum* (December 2026) lists
+EdDSA and elliptic curves other than P-384 and P-521 among the algorithms to
+replace, and says to use the approved profile exclusively. Agents that need a
+classical half while they migrate belong on the `hybrid` profile.
+
+## Configuration
+
+| Variable | Required when | Description |
+|----------|---------------|-------------|
+| `VES_SEQUENCER_SECURITY_PROFILE` | optional | `legacy`, `hybrid`, `pqc-strict` or `cnsa-2.0` |
+| `VES_SEQUENCER_ML_DSA_SEED` | profile is not `legacy` | 32-byte ML-DSA seed, hex. The profile selects the parameter set |
+| `VES_SEQUENCER_SIGNING_KEY` | always in production | Ed25519 receipt key. Still required under `cnsa-2.0`, where it is not used for receipts |
+
+At startup the sequencer logs the length and SHA-256 fingerprint of the ML-DSA
+public key it signs receipts with. Clients pin that key to verify receipts
+(`mlDsa87PublicKey` in the client's sequencer public key bundle under
+`cnsa-2.0`). The same seed gives a different key at each parameter set, so
+moving a deployment from `pqc-strict` to `cnsa-2.0` changes the receipt key
+and clients must pin the new one.
+
+A build without the `pqc` feature refuses to start under any profile other
+than `legacy`.
+
+## Wire identifiers
+
+| Kind | Identifier | Value |
+|------|-----------|-------|
+| Signature scheme | `ML_DSA_87` | 4 |
+| Signature scheme | `ED25519_ML_DSA_87` | 5 |
+| Key algorithm | `ML_DSA_87` | 7 |
+| Key algorithm | `ML_KEM_1024` | 8 |
+| Key algorithm | `ED25519_ML_DSA_87` | 9 |
+| Key algorithm | `X25519_ML_KEM_1024` | 10 |
+| Key wrap scheme | `ML_KEM_1024` | 4 |
+| Key wrap scheme | `X25519_ML_KEM_1024` | 5 |
+
+ML-DSA-87 material travels in the generic fields: `pq_signature` in a
+signature bundle, `pq_signing_public_key` and `pq_encryption_public_key` in a
+public key bundle, and `pq_pop` in a proof-of-possession bundle. REST requests
+may send signature bundle fields as hex strings or byte arrays.
+
+A proof of possession for an ML-DSA-87 key signs
+`SHA-256("VES_POP_V2" || algorithm || 0x00 || [ed25519_pk] || ml_dsa_87_pk)`,
+where `algorithm` is `mldsa87` or `ed25519+mldsa87`.
+
+An identifier the sequencer does not implement, including the SLH-DSA values
+reserved in the protocol, is rejected. It is never treated as legacy Ed25519.
+
+## Transport
+
+Outbound TLS connections offer a post-quantum key exchange first:
+X25519MLKEM768 by default, with the library's other groups as fallbacks.
+
+Under `cnsa-2.0` the sequencer offers ML-KEM-1024, then ECDH on P-384 (CNSA
+1.0) for servers with no post-quantum support, and nothing else. Cipher suites
+are limited to AES-256-GCM with SHA-384. A server that supports neither group,
+or only AES-128 or ChaCha20 suites, fails the handshake; check the JWKS,
+anchoring RPC and webhook endpoints before enabling the profile. rustls has no
+P-384 + ML-KEM-1024 hybrid group yet, so none is offered.
+
+Inbound TLS is terminated by whatever fronts the sequencer. Its key exchange
+is configured there, not in this process.
+
+## What the `cnsa-2.0` profile does not cover
+
+- **Hashing.** Event signing hashes, receipt hashes, Merkle trees and the
+  proof-of-possession challenge use SHA-256. CNSA 2.0 requires SHA-384 or
+  SHA-512. ML-DSA-87 signs a SHA-256 digest of the event, so the signature is
+  only as collision-resistant as that digest.
+- **Encrypted payloads.** The profile requires ML-KEM-1024 key wrapping with
+  HKDF-SHA384, but the sequencer's encrypted-payload format carries only
+  X25519 recipient entries, and its ciphertext hash does not match the one
+  the client computes for ML-KEM wraps. A payload that declares an ML-KEM
+  wrap is rejected, and an X25519 wrap is refused by every profile except
+  `legacy`. Encrypted events can therefore only be ingested under `legacy`;
+  plaintext events are unaffected.
+- **Anchoring.** On-chain anchoring signs with secp256k1, as the chain
+  requires.
+- **API authentication.** JWTs are verified with classical algorithms.
+- **Validation status.** The ML-DSA implementation is the RustCrypto `ml-dsa`
+  crate. It is not a CMVP-validated module.

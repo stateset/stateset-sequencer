@@ -8,7 +8,8 @@ use crate::auth::{
     KeyStatus as DomainKeyStatus,
 };
 use crate::crypto::pqc_signing::{
-    verify_proof_of_possession, KeyAlgorithm as DomainKeyAlgorithm, ParsedSignatureBundle,
+    validate_key_algorithm_for_profile, verify_proof_of_possession,
+    KeyAlgorithm as DomainKeyAlgorithm, ParsedSignatureBundle,
     PublicKeyBundle as DomainPublicKeyBundle,
 };
 use crate::domain::TenantId;
@@ -27,11 +28,22 @@ use uuid::Uuid;
 /// Key Management service implementation
 pub struct KeyManagementServiceV2 {
     registry: Arc<PgAgentKeyRegistry>,
+    security_profile: String,
 }
 
 impl KeyManagementServiceV2 {
     pub fn new(registry: Arc<PgAgentKeyRegistry>) -> Self {
-        Self { registry }
+        Self {
+            registry,
+            security_profile: "legacy".to_string(),
+        }
+    }
+
+    /// Set the security profile key registrations are checked against, so
+    /// this path enforces the same algorithms as the REST endpoint.
+    pub fn with_security_profile(mut self, profile: impl Into<String>) -> Self {
+        self.security_profile = profile.into().trim().to_ascii_lowercase();
+        self
     }
 
     fn auth_context<T>(request: &Request<T>) -> Result<AuthContext, Status> {
@@ -110,6 +122,14 @@ impl KeyManagementTrait for KeyManagementServiceV2 {
 
         // Parse key algorithm (VES-PQC-1)
         let key_algorithm = DomainKeyAlgorithm::from_i32(req.key_algorithm);
+        validate_key_algorithm_for_profile(key_algorithm, &self.security_profile).map_err(
+            |_| {
+                Status::invalid_argument(format!(
+                    "key_algorithm {:?} is not allowed under the {} profile",
+                    key_algorithm, self.security_profile
+                ))
+            },
+        )?;
 
         // Parse public key (legacy Ed25519 field)
         let public_key: [u8; 32] = if req.public_key.len() == 32 {
@@ -117,7 +137,7 @@ impl KeyManagementTrait for KeyManagementServiceV2 {
             pk.copy_from_slice(&req.public_key);
             pk
         } else if key_algorithm.has_ml_dsa() && !key_algorithm.has_ed25519() {
-            // PQC-strict (ML-DSA-65 only): legacy field may be empty
+            // PQC-only signing key (ML-DSA-65 or ML-DSA-87): legacy field may be empty
             [0u8; 32]
         } else {
             return Err(Status::invalid_argument("public_key must be 32 bytes"));
@@ -150,6 +170,16 @@ impl KeyManagementTrait for KeyManagementServiceV2 {
                     } else {
                         Some(bundle.ml_kem_768_public_key.clone())
                     },
+                    pq_signing_public_key: if bundle.pq_signing_public_key.is_empty() {
+                        None
+                    } else {
+                        Some(bundle.pq_signing_public_key.clone())
+                    },
+                    pq_encryption_public_key: if bundle.pq_encryption_public_key.is_empty() {
+                        None
+                    } else {
+                        Some(bundle.pq_encryption_public_key.clone())
+                    },
                 });
 
         // Parse PQC proof-of-possession bundle
@@ -167,13 +197,15 @@ impl KeyManagementTrait for KeyManagementServiceV2 {
                     } else {
                         Some(bundle.ml_dsa_65_pop.clone())
                     },
+                    pq_signature: if bundle.pq_pop.is_empty() {
+                        None
+                    } else {
+                        Some(bundle.pq_pop.clone())
+                    },
                 });
 
         // SECURITY: PoP is MANDATORY for hybrid and strict key algorithms.
-        let pop_required = matches!(
-            key_algorithm,
-            DomainKeyAlgorithm::Ed25519MlDsa65 | DomainKeyAlgorithm::MlDsa65
-        );
+        let pop_required = key_algorithm.requires_proof_of_possession();
         if pop_required && pop_bundle.is_none() && req.proof_of_possession.is_empty() {
             return Err(Status::invalid_argument(
                 "proof_of_possession_bundle is required for hybrid and pqc-strict key registrations",
@@ -308,6 +340,14 @@ impl KeyManagementTrait for KeyManagementServiceV2 {
                         x25519_public_key: bundle.x25519_public_key.clone().unwrap_or_default(),
                         ml_kem_768_public_key: bundle
                             .ml_kem_768_public_key
+                            .clone()
+                            .unwrap_or_default(),
+                        pq_signing_public_key: bundle
+                            .pq_signing_public_key
+                            .clone()
+                            .unwrap_or_default(),
+                        pq_encryption_public_key: bundle
+                            .pq_encryption_public_key
                             .clone()
                             .unwrap_or_default(),
                     });

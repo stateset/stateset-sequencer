@@ -1475,6 +1475,7 @@ async fn postgres_ves_sequencer_concurrent_exact_replay_returns_existing_receipt
         stateset_sequencer::crypto::pqc_signing::ParsedSignatureBundle {
             ed25519_signature: Some(vec![1; 64]),
             ml_dsa_65_signature: None,
+            pq_signature: None,
         },
     );
     let changed = ves_sequencer.ingest(vec![changed_bundle]).await.unwrap();

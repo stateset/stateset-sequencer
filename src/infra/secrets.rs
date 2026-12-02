@@ -40,7 +40,7 @@ pub trait SecretsProvider: Send + Sync {
     /// ML-DSA-65 seed for hybrid/strict receipt signing (hex, 32 bytes)
     fn ves_sequencer_ml_dsa_seed(&self) -> Result<Option<String>, SecretsError>;
 
-    /// Security profile for sequencer receipts: "legacy", "hybrid", or "pqc-strict"
+    /// Security profile for sequencer receipts: "legacy", "hybrid", "pqc-strict", or "cnsa-2.0"
     fn ves_sequencer_security_profile(&self) -> Result<Option<String>, SecretsError>;
 
     // ── Payload encryption ───────────────────────────────────────────

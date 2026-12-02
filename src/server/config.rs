@@ -586,9 +586,10 @@ pub(crate) fn load_ves_security_profile(secrets: &dyn SecretsProvider) -> anyhow
         .unwrap_or_else(|| "legacy".to_string());
     let profile = profile.trim().to_ascii_lowercase();
     match profile.as_str() {
-        "legacy" | "hybrid" | "pqc-strict" => Ok(profile),
+        value if crate::crypto::pqc_signing::SECURITY_PROFILES.contains(&value) => Ok(profile),
         _ => Err(anyhow::anyhow!(
-            "invalid VES_SEQUENCER_SECURITY_PROFILE: {profile}"
+            "invalid VES_SEQUENCER_SECURITY_PROFILE: {profile} (expected one of: {})",
+            crate::crypto::pqc_signing::SECURITY_PROFILES.join(", ")
         )),
     }
 }
@@ -657,21 +658,26 @@ pub(crate) fn load_ves_sequencer_signing_key(
 /// Load the PQC-aware signing configuration from env vars.
 ///
 /// Uses `VES_SEQUENCER_ML_DSA_SEED` (hex, 32 bytes) and
-/// `VES_SEQUENCER_SECURITY_PROFILE` ("legacy", "hybrid", "pqc-strict").
+/// `VES_SEQUENCER_SECURITY_PROFILE` ("legacy", "hybrid", "pqc-strict",
+/// "cnsa-2.0"). Receipts are signed Ed25519+ML-DSA-65 under `hybrid`,
+/// ML-DSA-65 under `pqc-strict` and ML-DSA-87 under `cnsa-2.0`.
 pub(crate) fn load_ves_signing_config(
     secrets: &dyn SecretsProvider,
     ed25519_key: &AgentSigningKey,
 ) -> anyhow::Result<Option<crate::crypto::pqc_signing::SequencerSigningConfig>> {
-    use crate::crypto::pqc_signing::{SequencerSigningConfig, SignatureScheme};
+    #[cfg(feature = "pqc")]
+    use crate::crypto::pqc_signing::SequencerSigningConfig;
+    use crate::crypto::pqc_signing::SignatureScheme;
 
     let profile = load_ves_security_profile(secrets)?;
     let receipt_scheme = match profile.to_lowercase().as_str() {
         "hybrid" => SignatureScheme::Ed25519MlDsa65,
         "pqc-strict" => SignatureScheme::MlDsa65,
+        crate::crypto::pqc_signing::PROFILE_CNSA2 => SignatureScheme::MlDsa87,
         _ => return Ok(None), // Legacy doesn't need signing config
     };
 
-    // Load ML-DSA-65 seed
+    // Load the ML-DSA seed (the receipt scheme selects the parameter set)
     let ml_dsa_seed_hex = secrets
         .ves_sequencer_ml_dsa_seed()
         .map_err(|e| anyhow::anyhow!("failed to load VES_SEQUENCER_ML_DSA_SEED: {e}"))?
@@ -696,12 +702,37 @@ pub(crate) fn load_ves_signing_config(
     let mut ml_dsa_seed = [0u8; 32];
     ml_dsa_seed.copy_from_slice(&seed_bytes);
 
-    Ok(Some(SequencerSigningConfig {
-        ed25519_key: Some(ed25519_key.clone()),
-        #[cfg(feature = "pqc")]
-        ml_dsa_65_seed: Some(ml_dsa_seed),
-        receipt_scheme,
-    }))
+    // A PQ profile that cannot sign must stop the process here, not fail on
+    // the first receipt.
+    #[cfg(not(feature = "pqc"))]
+    {
+        let _ = (ml_dsa_seed, receipt_scheme, ed25519_key);
+        anyhow::bail!("security profile {profile} requires a build with the `pqc` feature enabled");
+    }
+
+    #[cfg(feature = "pqc")]
+    {
+        let config = SequencerSigningConfig {
+            ed25519_key: Some(ed25519_key.clone()),
+            ml_dsa_seed: Some(ml_dsa_seed),
+            receipt_scheme,
+        };
+
+        // Clients pin this key to verify receipts; log its fingerprint so an
+        // operator can confirm which key the running process signs with.
+        if let Some(public_key) = config.ml_dsa_public_key() {
+            use sha2::{Digest, Sha256};
+            tracing::info!(
+                security_profile = %profile,
+                receipt_scheme = ?receipt_scheme,
+                ml_dsa_public_key_len = public_key.len(),
+                ml_dsa_public_key_sha256 = %hex::encode(Sha256::digest(&public_key)),
+                "sequencer post-quantum receipt signing key loaded"
+            );
+        }
+
+        Ok(Some(config))
+    }
 }
 
 pub(crate) fn load_ves_sequencer_id(secrets: &dyn SecretsProvider) -> anyhow::Result<Option<Uuid>> {
