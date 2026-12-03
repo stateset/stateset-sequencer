@@ -951,7 +951,9 @@ mod tests {
                 recipient_kid: 1,
                 enc_b64u: base64_url_encode(&[3u8; 32]),
                 ct_b64u: base64_url_encode(&[4u8; 48]),
+                ..Recipient::default()
             }],
+            extra: Default::default(),
         }
     }
 

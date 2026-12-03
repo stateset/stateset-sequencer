@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   wire identifiers and `pq_*` bundle fields the stateset-icommerce client
   already sends. Known-answer tests pin the key, proof and signature to the
   client implementation.
+- Encrypted payloads wrapped with ML-KEM (`enc_version` 2, 3 and 4) are
+  accepted over REST and gRPC in the format the stateset-icommerce clients
+  emit, including ML-KEM-1024 with HKDF-SHA384 under `cnsa-2.0`. Recipient
+  entries are size-checked per algorithm and must match the declared suite.
+  Client-produced test vectors pin the cipher hash.
 - Outbound TLS offers a post-quantum key exchange first: X25519MLKEM768 by
   default. Under `cnsa-2.0` it offers only ML-KEM-1024 and P-384, with
   AES-256-GCM-SHA384 cipher suites.
@@ -31,6 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `payload_aad` omitted `U32_BE(ves_version)`, which
+  `VES_ENC_1_SPECIFICATION.md` requires and clients include. The cipher hash
+  of every encrypted event therefore disagreed with the client's and the event
+  was rejected. Payloads encrypted by this crate's own `encrypt_payload`
+  before this change no longer verify.
 - REST ingestion accepts an empty `agent_signature` for post-quantum-only
   events, as gRPC already did. The ML-DSA signature is read from the signature
   bundle.

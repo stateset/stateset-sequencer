@@ -2628,3 +2628,110 @@ async fn postgres_ves_compliance_proofs_rest_flow() {
         "rejection should name the amount binding: body={body_text}"
     );
 }
+
+/// A payload encrypted by the stateset-icommerce client with ML-KEM-1024 and
+/// HKDF-SHA384 is ingested, stored, and read back with every recipient field
+/// intact. The event is signed with Ed25519 under the default profile; the
+/// profile rules for the wrap are covered by the unit tests.
+#[tokio::test]
+#[ignore]
+async fn postgres_ves_ingests_client_ml_kem_encrypted_payload_and_returns_it_unchanged() {
+    use stateset_sequencer::domain::PayloadKind;
+
+    let pool = connect_db().await.expect("test database is required");
+    stateset_sequencer::migrations::run_postgres(&pool)
+        .await
+        .unwrap();
+
+    let doc: serde_json::Value =
+        serde_json::from_str(include_str!("vectors/ves_enc_kem_client_vectors.json")).unwrap();
+    let uuid = |key: &str| uuid::Uuid::parse_str(doc[key].as_str().unwrap()).unwrap();
+    let hash32 = |value: &serde_json::Value| -> [u8; 32] {
+        hex::decode(value.as_str().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap()
+    };
+    let vector = doc["vectors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|vector| vector["name"] == "mlkem1024-cnsa2")
+        .unwrap();
+
+    // The vector fixes the tenant, agent and event ids (they are bound into
+    // the ciphertext), so the key is fixed too and a rerun replays the event.
+    let tenant_id = TenantId::from_uuid(uuid("tenant_id"));
+    let store_id = StoreId::from_uuid(uuid("store_id"));
+    let agent_id = AgentId::from_uuid(uuid("source_agent_id"));
+    let key_id = AgentKeyId::new(doc["agent_key_id"].as_u64().unwrap() as u32);
+    let key = AgentSigningKey::from_bytes(&[0x5a; 32]).unwrap();
+    let registry = Arc::new(PgAgentKeyRegistry::new(pool.clone()));
+    let lookup = AgentKeyLookup::new(&tenant_id, &agent_id, key_id);
+    if registry.get_key(&lookup).await.is_err() {
+        registry
+            .register_key(&lookup, AgentKeyEntry::new(key.public_key_bytes()))
+            .await
+            .unwrap();
+    }
+
+    let mut event = VesEventEnvelope::new_plaintext(
+        tenant_id.clone(),
+        store_id.clone(),
+        agent_id,
+        key_id,
+        EntityType::order(),
+        doc["entity_id"].as_str().unwrap().to_string(),
+        EventType::new(doc["event_type"].as_str().unwrap()),
+        json!({}),
+        &key,
+    );
+    event.event_id = uuid("event_id");
+    event.created_at = doc["created_at"].as_str().unwrap().to_string();
+    event.payload_kind = PayloadKind::Encrypted;
+    event.payload = None;
+    event.payload_encrypted =
+        Some(serde_json::from_value(vector["payload_encrypted"].clone()).unwrap());
+    event.payload_plain_hash = hash32(&vector["payload_plain_hash"]);
+    event.payload_cipher_hash = hash32(&vector["payload_cipher_hash"]);
+    event.agent_signature = key.sign(&event.compute_signing_hash());
+
+    let sequencer = VesSequencer::new(pool.clone(), registry);
+    let receipt = sequencer.ingest(vec![event.clone()]).await.unwrap();
+    assert!(
+        receipt.events_rejected.is_empty(),
+        "rejected: {:?}",
+        receipt.events_rejected
+    );
+
+    let stored = sequencer
+        .read_range(&tenant_id, &store_id, 1, receipt.head_sequence)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|stored| stored.envelope.event_id == event.event_id)
+        .expect("event should be stored");
+    assert_eq!(
+        serde_json::to_value(stored.envelope.payload_encrypted.as_ref().unwrap()).unwrap(),
+        vector["payload_encrypted"]
+    );
+    assert_eq!(
+        stored.envelope.payload_cipher_hash,
+        event.payload_cipher_hash
+    );
+
+    // The same payload with one recipient's ML-KEM ciphertext altered no
+    // longer matches the signed cipher hash.
+    let mut tampered = event.clone();
+    tampered.event_id = uuid::Uuid::new_v4();
+    let recipient = &mut tampered.payload_encrypted.as_mut().unwrap().recipients[0];
+    let other = vector["payload_encrypted"]["recipients"][1]["mlkem_ct_b64u"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    recipient.mlkem_ct_b64u = Some(other);
+    tampered.agent_signature = key.sign(&tampered.compute_signing_hash());
+    let rejected = sequencer.ingest(vec![tampered]).await.unwrap();
+    assert_eq!(rejected.events_accepted, 0);
+    assert_eq!(rejected.events_rejected.len(), 1);
+}

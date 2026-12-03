@@ -105,21 +105,70 @@ Verify the result with
 `openssl s_client -connect HOST:443 -groups MLKEM1024` (OpenSSL 3.5+) and
 confirm that `-groups X25519` fails.
 
+## Encrypted payloads
+
+The sequencer never decrypts a payload. It checks the structure, checks that
+the key wrap satisfies the profile, and recomputes `payload_cipher_hash`, which
+the agent signed.
+
+| `enc_version` | `hpke.mode` | `hpke.kem` | `hpke.kdf` | Admitted by |
+|---|---|---|---|---|
+| 1 | `base` | `X25519-HKDF-SHA256` | `HKDF-SHA256` | `legacy` |
+| 2 | `hybrid-base` | `x25519+mlkem768` | `HKDF-SHA256` | `legacy`, `hybrid` |
+| 3 | `pqc-base` | `mlkem768` | `HKDF-SHA256` | `legacy`, `hybrid`, `pqc-strict` |
+| 4 | `hybrid-agile` | `x25519+mlkem1024` | `HKDF-SHA256` | `legacy`, `hybrid` |
+| 4 | `pqc-agile` | `mlkem1024` | `HKDF-SHA256` | `legacy`, `hybrid`, `pqc-strict` |
+| 4 | `hybrid-cnsa2` | `x25519+mlkem1024` | `HKDF-SHA384` | `legacy`, `hybrid` |
+| 4 | `pqc-cnsa2` | `mlkem1024` | `HKDF-SHA384` | all, and the only one under `cnsa-2.0` |
+
+Any other combination is rejected. Version 1 is VES-ENC-1 as specified in
+`VES_ENC_1_SPECIFICATION.md`. Versions 2 to 4 are the format the
+stateset-icommerce clients emit:
+
+- Each recipient entry carries `recipient_kid`, `wrap_alg` (the KEM and KDF,
+  for example `mlkem1024+hkdf-sha384`), `mlkem_ct_b64u` (1088 bytes for
+  ML-KEM-768, 1568 for ML-KEM-1024), `wrap_nonce_b64u` (12 bytes) and
+  `ct_b64u` (48 bytes), plus `x25519_enc_b64u` (32 bytes) in a hybrid. Every
+  entry must carry the wrap the envelope declares, and unknown fields are
+  rejected.
+- `recipients_hash = SHA256("VES_RECIPIENTS_V1" || JCS(recipients))`, over the
+  recipient array as JSON in RFC 8785 form, sorted by `recipient_kid`.
+- `payload_cipher_hash = SHA256("VES_PAYLOAD_CIPHER_V1" || nonce ||
+  payload_aad || ciphertext || tag || recipients_hash)`.
+- `payload_aad` is the VES-ENC-1 value, including `U32_BE(ves_version)`.
+
+`enc_version` and `hpke` are not inputs to the hash for versions 2 to 4. They
+are checked against each recipient's `wrap_alg`, which is.
+
+Over gRPC the recipients travel in `recipient_wraps`; the sequencer rebuilds
+the same entries from them. `tests/vectors/ves_enc_kem_client_vectors.json`
+holds payloads produced by the client and pins both paths to it.
+
+The client's X25519-only payloads (version 1) are not accepted: its wrapped
+key is 60 bytes and its recipients hash is the JSON form, neither of which is
+VES-ENC-1. Only the `legacy` profile would admit them in any case.
+
 ## What the `cnsa-2.0` profile does not cover
 
 - **Hashing.** Event signing hashes, receipt hashes, Merkle trees and the
   proof-of-possession challenge use SHA-256. CNSA 2.0 requires SHA-384 or
   SHA-512. ML-DSA-87 signs a SHA-256 digest of the event, so the signature is
   only as collision-resistant as that digest.
-- **Encrypted payloads.** The profile requires ML-KEM-1024 key wrapping with
-  HKDF-SHA384, but the sequencer's encrypted-payload format carries only
-  X25519 recipient entries, and its ciphertext hash does not match the one
-  the client computes for ML-KEM wraps. A payload that declares an ML-KEM
-  wrap is rejected, and an X25519 wrap is refused by every profile except
-  `legacy`. Encrypted events can therefore only be ingested under `legacy`;
-  plaintext events are unaffected.
+- **Encrypted payloads from the CLI.** The sequencer accepts ML-KEM-1024
+  payloads wrapped with HKDF-SHA384 (see below), and the Rust client produces
+  them, but the stateset-icommerce CLI cannot yet: its `cnsa-2.0` profile
+  refuses to encrypt until that wrap is exposed through the Node binding.
 - **Anchoring.** On-chain anchoring signs with secp256k1, as the chain
   requires.
+- **Database transport.** The outbound TLS settings do not apply to
+  PostgreSQL. The `sqlx` dependency is built without a TLS feature, so the
+  sequencer cannot open a TLS connection to the database itself: a
+  `sslmode=require` URL fails at connect. Production reaches the database
+  through a local proxy or sidecar, and that component negotiates the key
+  exchange. Check it separately; every ingested event crosses that link.
+- **Server certificates.** Outbound connections restrict the key exchange and
+  cipher suite, not the certificate. A server that presents an ECDSA P-256 or
+  RSA-2048 certificate is still accepted under `cnsa-2.0`.
 - **API authentication.** JWTs are verified with classical algorithms.
 - **Validation status.** The ML-DSA implementation is the RustCrypto `ml-dsa`
   crate. It is not a CMVP-validated module.
