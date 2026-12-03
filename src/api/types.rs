@@ -195,6 +195,10 @@ pub struct RegisterAgentKeyRequest {
     pub valid_from: Option<String>,
     /// ISO timestamp.
     pub valid_to: Option<String>,
+    /// Key type (VES-PQC-1): 1 = signing, 2 = encryption. Absent = signing.
+    /// Only signing keys are registered; anything else is refused.
+    #[serde(default)]
+    pub key_type: Option<i32>,
     /// Key algorithm identifier (VES-PQC-1). 0 or absent = legacy Ed25519.
     pub key_algorithm: Option<i32>,
     /// PQC public key bundle with hex-encoded key fields.

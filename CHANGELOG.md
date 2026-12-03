@@ -36,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `POST /api/v1/agents/keys` refuses encryption keys with "only signing keys
+  are supported", as the gRPC service already did. It ignored the key type:
+  a 32-byte X25519 key could be stored as an Ed25519 signing key, and an
+  ML-KEM key was refused with a message about key length.
 - `payload_aad` omitted `U32_BE(ves_version)`, which
   `VES_ENC_1_SPECIFICATION.md` requires and clients include. The cipher hash
   of every encrypted event therefore disagreed with the client's and the event

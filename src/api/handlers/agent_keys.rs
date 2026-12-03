@@ -44,6 +44,24 @@ pub async fn register_agent_key(
 
     // Parse key algorithm (VES-PQC-1)
     let key_algorithm = KeyAlgorithm::from_i32(request.key_algorithm.unwrap_or(0));
+
+    // This registry holds signing keys only, as the gRPC service already
+    // enforces. Without this check a 32-byte X25519 key would be stored as an
+    // Ed25519 signing key, and an ML-KEM key would be refused for its length.
+    const KEY_TYPE_SIGNING: i32 = 1;
+    let is_signing_algorithm = key_algorithm == KeyAlgorithm::Unspecified
+        || key_algorithm.has_ed25519()
+        || key_algorithm.has_ml_dsa();
+    if request
+        .key_type
+        .is_some_and(|key_type| key_type != KEY_TYPE_SIGNING)
+        || (key_algorithm != KeyAlgorithm::Unsupported && !is_signing_algorithm)
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "only signing keys are supported".to_string(),
+        ));
+    }
     let security_profile = state.ves_sequencer.security_profile();
     validate_key_algorithm_for_profile(key_algorithm, security_profile).map_err(|_| {
         (
