@@ -2190,7 +2190,7 @@ These are separate keys with different cryptographic algorithms. The anchoring k
 
 | Feature | Effect |
 |---------|--------|
-| `pqc` | Enables the post-quantum suite (ML-DSA-65, ML-KEM-768) |
+| `pqc` | Enables post-quantum signatures (ML-DSA-65, ML-DSA-87) and the PQ security profiles |
 | `stark` | Enables the STARK validity/compliance proof endpoints |
 | `integration` | Enables test-only modules that require a live database |
 

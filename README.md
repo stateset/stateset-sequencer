@@ -124,7 +124,7 @@ The default build enables `full`. Notable feature flags:
 
 | Feature | Enables |
 |---------|---------|
-| `pqc` | Post-quantum crypto (ML-DSA-65, ML-KEM-768) |
+| `pqc` | Post-quantum signatures (ML-DSA-65, ML-DSA-87) and the `hybrid`, `pqc-strict` and `cnsa-2.0` security profiles; see [docs/POST_QUANTUM.md](docs/POST_QUANTUM.md) |
 | `stark` | STARK validity/compliance proof verification |
 | `integration` | Test-only modules that need a live database |
 

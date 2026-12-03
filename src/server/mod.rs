@@ -77,6 +77,15 @@ pub async fn run() -> anyhow::Result<()> {
     // Initialize secrets provider (swap implementation for Vault/KMS/HSM)
     let secrets: Box<dyn SecretsProvider> = Box::new(EnvSecretsProvider::new());
 
+    // Install the TLS provider before anything builds an HTTP client, so every
+    // outbound connection offers a post-quantum key exchange.
+    let tls_profile = load_ves_security_profile(secrets.as_ref())?;
+    if crate::infra::tls::install_crypto_provider(&tls_profile) {
+        info!(security_profile = %tls_profile, "post-quantum TLS key exchange enabled for outbound connections");
+    } else {
+        tracing::warn!("a TLS crypto provider was already installed; outbound key-exchange preferences were not applied");
+    }
+
     // Auth configuration
     let is_production = is_production_env();
     let receipt_signing_key = load_ves_sequencer_signing_key(secrets.as_ref())?;

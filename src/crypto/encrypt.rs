@@ -105,23 +105,51 @@ impl Default for HpkeParams {
     }
 }
 
-/// Recipient entry in encrypted payload
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Recipient entry in encrypted payload.
+///
+/// An X25519 recipient (`enc_version` 1) carries `enc_b64u` and `ct_b64u`.
+/// An ML-KEM recipient (`enc_version` 2 to 4) carries `wrap_alg`,
+/// `mlkem_ct_b64u`, `wrap_nonce_b64u` and `ct_b64u`, plus `x25519_enc_b64u`
+/// when the wrap is a hybrid.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Recipient {
     /// Recipient key ID in the registry
     pub recipient_kid: u32,
 
-    /// HPKE encapsulated key (base64url encoded)
+    /// HPKE encapsulated key (base64url encoded). X25519 recipients only.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub enc_b64u: String,
 
-    /// HPKE-encrypted DEK (base64url encoded)
+    /// Wrapped DEK (base64url encoded)
     pub ct_b64u: String,
+
+    /// Key-wrap algorithm, for example `mlkem1024+hkdf-sha384`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrap_alg: Option<String>,
+
+    /// X25519 ephemeral public key of a hybrid wrap (base64url encoded)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x25519_enc_b64u: Option<String>,
+
+    /// ML-KEM ciphertext (base64url encoded)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mlkem_ct_b64u: Option<String>,
+
+    /// Nonce of the AES-256-GCM DEK wrap (base64url encoded)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrap_nonce_b64u: Option<String>,
+
+    /// Fields this sequencer does not know. They are kept so the recipient
+    /// hash still covers what the client hashed, and validation rejects them.
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 /// Encrypted payload structure per VES v1.0 Section 7.2
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PayloadEncrypted {
-    /// Encryption version (must be 1)
+    /// Encryption version: 1 (X25519), 2 (X25519 + ML-KEM-768),
+    /// 3 (ML-KEM-768) or 4 (ML-KEM-1024, alone or with X25519)
     pub enc_version: u32,
 
     /// AEAD algorithm identifier
@@ -141,6 +169,12 @@ pub struct PayloadEncrypted {
 
     /// Recipient list (sorted by recipient_kid)
     pub recipients: Vec<Recipient>,
+
+    /// Client metadata outside the VES-ENC structure (`profile`,
+    /// `keyWrapParams`, `recipientWraps`). It is stored and returned as
+    /// received and is not covered by `payload_cipher_hash`.
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 impl PayloadEncrypted {
@@ -172,6 +206,7 @@ impl PayloadEncrypted {
 
 /// Parameters for computing payload AAD
 pub struct PayloadAadParams<'a> {
+    pub ves_version: u32,
     pub tenant_id: &'a Uuid,
     pub store_id: &'a Uuid,
     pub event_id: &'a Uuid,
@@ -189,6 +224,7 @@ pub struct PayloadAadParams<'a> {
 /// ```text
 /// payload_aad_preimage =
 ///   b"VES_PAYLOAD_AAD_V1" ||
+///   U32_BE(ves_version) ||
 ///   UUID(tenant_id) || UUID(store_id) || UUID(event_id) ||
 ///   UUID(source_agent_id) || U32_BE(agent_key_id) ||
 ///   ENC_STR(entity_type) || ENC_STR(entity_id) ||
@@ -201,6 +237,7 @@ pub fn compute_payload_aad(params: &PayloadAadParams) -> Hash256 {
     let mut hasher = Sha256::new();
 
     hasher.update(DOMAIN_PAYLOAD_AAD);
+    hasher.update(u32_be(params.ves_version));
     hasher.update(params.tenant_id.as_bytes());
     hasher.update(params.store_id.as_bytes());
     hasher.update(params.event_id.as_bytes());
@@ -294,7 +331,63 @@ pub fn compute_payload_cipher_hash(
     hasher.finalize().into()
 }
 
-/// Compute payload_cipher_hash from PayloadEncrypted structure
+/// Compute the recipients hash of an ML-KEM payload (`enc_version` 2 to 4).
+///
+/// ```text
+/// recipients_hash = SHA256(b"VES_RECIPIENTS_V1" || JCS(recipients))
+/// ```
+///
+/// `recipients` is the JSON array as it appears in `payload_encrypted`,
+/// sorted by `recipient_kid`, serialized with RFC 8785. This is what the
+/// stateset-icommerce clients compute; the binary `RECIP_ENTRY` encoding of
+/// version 1 has no place for an ML-KEM ciphertext.
+pub fn compute_recipients_hash_kem(recipients: &[Recipient]) -> Result<Hash256, EncryptionError> {
+    let mut seen = std::collections::HashSet::new();
+    for recipient in recipients {
+        if !seen.insert(recipient.recipient_kid) {
+            return Err(EncryptionError::DuplicateRecipient(recipient.recipient_kid));
+        }
+    }
+    let value =
+        serde_json::to_value(recipients).map_err(|_| EncryptionError::InvalidPayloadFormat)?;
+    let mut hasher = Sha256::new();
+    hasher.update(DOMAIN_RECIPIENTS);
+    hasher.update(canonicalize_json(&value).as_bytes());
+    Ok(hasher.finalize().into())
+}
+
+/// Compute `payload_cipher_hash` of an ML-KEM payload (`enc_version` 2 to 4).
+///
+/// ```text
+/// payload_cipher_hash = SHA256(
+///   b"VES_PAYLOAD_CIPHER_V1" ||
+///   nonce(12) || payload_aad(32) || ciphertext || tag(16) || recipients_hash(32))
+/// ```
+///
+/// The ciphertext is the only variable-length field, so the preimage is
+/// unambiguous without a length prefix. `enc_version` and `hpke` are not
+/// part of it; each recipient's `wrap_alg` is, through the recipients hash.
+pub fn compute_payload_cipher_hash_kem(
+    nonce: &[u8; NONCE_SIZE],
+    payload_aad: &Hash256,
+    ciphertext: &[u8],
+    tag: &[u8; TAG_SIZE],
+    recipients_hash: &Hash256,
+) -> Hash256 {
+    let mut hasher = Sha256::new();
+    hasher.update(DOMAIN_PAYLOAD_CIPHER);
+    hasher.update(nonce);
+    hasher.update(payload_aad);
+    hasher.update(ciphertext);
+    hasher.update(tag);
+    hasher.update(recipients_hash);
+    hasher.finalize().into()
+}
+
+/// Compute payload_cipher_hash from PayloadEncrypted structure.
+///
+/// Version 1 uses the VES-ENC-1 binary encoding. Versions 2 to 4 use the
+/// ML-KEM encoding above.
 pub fn compute_cipher_hash_from_encrypted(
     encrypted: &PayloadEncrypted,
     payload_aad: &Hash256,
@@ -302,15 +395,30 @@ pub fn compute_cipher_hash_from_encrypted(
     let nonce = encrypted.decode_nonce()?;
     let ciphertext = encrypted.decode_ciphertext()?;
     let tag = encrypted.decode_tag()?;
-    let recipients_hash = compute_recipients_hash(&encrypted.recipients)?;
 
-    Ok(compute_payload_cipher_hash(
-        &nonce,
-        payload_aad,
-        &ciphertext,
-        &tag,
-        &recipients_hash,
-    ))
+    match encrypted.enc_version {
+        1 => {
+            let recipients_hash = compute_recipients_hash(&encrypted.recipients)?;
+            Ok(compute_payload_cipher_hash(
+                &nonce,
+                payload_aad,
+                &ciphertext,
+                &tag,
+                &recipients_hash,
+            ))
+        }
+        2..=4 => {
+            let recipients_hash = compute_recipients_hash_kem(&encrypted.recipients)?;
+            Ok(compute_payload_cipher_hash_kem(
+                &nonce,
+                payload_aad,
+                &ciphertext,
+                &tag,
+                &recipients_hash,
+            ))
+        }
+        _ => Err(EncryptionError::InvalidPayloadFormat),
+    }
 }
 
 // ============================================================================
@@ -365,6 +473,7 @@ pub fn encrypt_payload_ves(
 
     // Build AAD params with computed hash
     let aad_params_with_hash = PayloadAadParams {
+        ves_version: aad_params.ves_version,
         tenant_id: aad_params.tenant_id,
         store_id: aad_params.store_id,
         event_id: aad_params.event_id,
@@ -424,6 +533,7 @@ pub fn encrypt_payload_ves(
             recipient_kid: *kid,
             enc_b64u: base64_url_encode(&enc),
             ct_b64u: base64_url_encode(&ct),
+            ..Recipient::default()
         });
     }
 
@@ -451,6 +561,7 @@ pub fn encrypt_payload_ves(
         tag_b64u: base64_url_encode(&tag),
         hpke: HpkeParams::default(),
         recipients,
+        extra: Default::default(),
     };
 
     Ok(EncryptionResult {
@@ -1011,6 +1122,7 @@ mod tests {
         let plain_hash = [0u8; 32];
 
         let params = PayloadAadParams {
+            ves_version: 1,
             tenant_id: &tenant,
             store_id: &store,
             event_id: &event,
@@ -1035,11 +1147,13 @@ mod tests {
                 recipient_kid: 2,
                 enc_b64u: base64_url_encode(&[1u8; 32]),
                 ct_b64u: base64_url_encode(&[2u8; 32]),
+                ..Recipient::default()
             },
             Recipient {
                 recipient_kid: 1,
                 enc_b64u: base64_url_encode(&[3u8; 32]),
                 ct_b64u: base64_url_encode(&[4u8; 32]),
+                ..Recipient::default()
             },
         ];
 
@@ -1057,6 +1171,7 @@ mod tests {
         let agent = Uuid::new_v4();
         let plain_hash = [0u8; 32];
         let aad = PayloadAadParams {
+            ves_version: 1,
             tenant_id: &tenant,
             store_id: &store,
             event_id: &event,
@@ -1093,6 +1208,7 @@ mod tests {
         // Use a dummy hash for AAD params (will be computed inside encrypt)
         let dummy_hash = [0u8; 32];
         let aad_params = PayloadAadParams {
+            ves_version: 1,
             tenant_id: &tenant,
             store_id: &store,
             event_id: &event,
@@ -1206,5 +1322,96 @@ mod tests {
 
         let wrong_aad = [1u8; 32];
         assert!(decrypt_payload_at_rest(&key, &wrong_aad, &ciphertext).is_err());
+    }
+
+    /// Encrypted payloads produced by the stateset-icommerce client crate.
+    /// The sequencer cannot decrypt them; it has to recompute the same
+    /// `payload_cipher_hash` the client signed.
+    #[test]
+    fn client_ml_kem_payloads_hash_to_the_value_the_client_signed() {
+        let doc: serde_json::Value = serde_json::from_str(include_str!(
+            "../../tests/vectors/ves_enc_kem_client_vectors.json"
+        ))
+        .unwrap();
+        let uuid = |key: &str| Uuid::parse_str(doc[key].as_str().unwrap()).unwrap();
+        let (tenant, store, event, agent) = (
+            uuid("tenant_id"),
+            uuid("store_id"),
+            uuid("event_id"),
+            uuid("source_agent_id"),
+        );
+        let hash32 = |value: &serde_json::Value| -> Hash256 {
+            hex::decode(value.as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap()
+        };
+
+        let mut checked = Vec::new();
+        for vector in doc["vectors"].as_array().unwrap() {
+            let name = vector["name"].as_str().unwrap();
+            let encrypted: PayloadEncrypted =
+                serde_json::from_value(vector["payload_encrypted"].clone()).unwrap();
+            if encrypted.enc_version == 1 {
+                // The client's X25519 wrap is not VES-ENC-1 (60-byte wrapped
+                // key, JSON recipients hash); only the ML-KEM versions are
+                // pinned here.
+                continue;
+            }
+            // Nothing is lost reading the payload into the typed structure.
+            assert_eq!(
+                serde_json::to_value(&encrypted).unwrap(),
+                vector["payload_encrypted"],
+                "{name}"
+            );
+
+            let plain_hash = hash32(&vector["payload_plain_hash"]);
+            let aad = compute_payload_aad(&PayloadAadParams {
+                ves_version: doc["ves_version"].as_u64().unwrap() as u32,
+                tenant_id: &tenant,
+                store_id: &store,
+                event_id: &event,
+                source_agent_id: &agent,
+                agent_key_id: doc["agent_key_id"].as_u64().unwrap() as u32,
+                entity_type: doc["entity_type"].as_str().unwrap(),
+                entity_id: doc["entity_id"].as_str().unwrap(),
+                event_type: doc["event_type"].as_str().unwrap(),
+                created_at: doc["created_at"].as_str().unwrap(),
+                payload_plain_hash: &plain_hash,
+            });
+            let expected = hash32(&vector["payload_cipher_hash"]);
+            assert_eq!(
+                compute_cipher_hash_from_encrypted(&encrypted, &aad).unwrap(),
+                expected,
+                "{name}"
+            );
+
+            // Any change to a recipient entry changes the hash.
+            let mut tampered = encrypted.clone();
+            tampered.recipients[0].wrap_alg = Some("mlkem768+hkdf-sha256x".to_string());
+            assert_ne!(
+                compute_cipher_hash_from_encrypted(&tampered, &aad).unwrap(),
+                expected,
+                "{name}"
+            );
+            let mut swapped = encrypted.clone();
+            swapped.recipients.swap(0, 1);
+            assert_ne!(
+                compute_cipher_hash_from_encrypted(&swapped, &aad).unwrap(),
+                expected,
+                "{name}"
+            );
+            checked.push(name.to_string());
+        }
+        assert_eq!(
+            checked,
+            [
+                "x25519+mlkem768",
+                "mlkem768",
+                "x25519+mlkem1024",
+                "mlkem1024",
+                "mlkem1024-cnsa2"
+            ]
+        );
     }
 }

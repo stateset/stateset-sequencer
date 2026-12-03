@@ -681,16 +681,8 @@ impl<R: AgentKeyRegistry> VesSequencer<R> {
                     && left.hpke.kem == right.hpke.kem
                     && left.hpke.kdf == right.hpke.kdf
                     && left.hpke.aead == right.hpke.aead
-                    && left.recipients.len() == right.recipients.len()
-                    && left
-                        .recipients
-                        .iter()
-                        .zip(&right.recipients)
-                        .all(|(left, right)| {
-                            left.recipient_kid == right.recipient_kid
-                                && left.enc_b64u == right.enc_b64u
-                                && left.ct_b64u == right.ct_b64u
-                        })
+                    && left.recipients == right.recipients
+                    && left.extra == right.extra
             }
             _ => false,
         }
@@ -731,11 +723,50 @@ impl<R: AgentKeyRegistry> VesSequencer<R> {
         encrypted: &PayloadEncrypted,
     ) -> Option<VesRejectedEvent> {
         const EXPECTED_AEAD: &str = "AES-256-GCM";
-        // Accepted HPKE modes: legacy "base" and PQC "hybrid-base" / "pqc-base"
-        const ACCEPTED_HPKE_MODES: &[&str] = &["base", "hybrid-base", "pqc-base"];
-        // Accepted KEM algorithms: legacy X25519, hybrid, and PQC-strict
-        const ACCEPTED_HPKE_KEMS: &[&str] = &["X25519-HKDF-SHA256", "x25519+mlkem768", "mlkem768"];
-        const EXPECTED_HPKE_KDF: &str = "HKDF-SHA256";
+        // Every combination a client may send:
+        // (enc_version, hpke.mode, hpke.kem, hpke.kdf, x25519 share, ML-KEM ciphertext bytes).
+        // Version 1 is VES-ENC-1 (HPKE over X25519). Versions 2 to 4 are the
+        // ML-KEM wraps the stateset-icommerce clients emit.
+        const SUITES: &[(u32, &str, &str, &str, bool, usize)] = &[
+            (1, "base", "X25519-HKDF-SHA256", "HKDF-SHA256", true, 0),
+            (
+                2,
+                "hybrid-base",
+                "x25519+mlkem768",
+                "HKDF-SHA256",
+                true,
+                1088,
+            ),
+            (3, "pqc-base", "mlkem768", "HKDF-SHA256", false, 1088),
+            (
+                4,
+                "hybrid-agile",
+                "x25519+mlkem1024",
+                "HKDF-SHA256",
+                true,
+                1568,
+            ),
+            (4, "pqc-agile", "mlkem1024", "HKDF-SHA256", false, 1568),
+            (
+                4,
+                "hybrid-cnsa2",
+                "x25519+mlkem1024",
+                "HKDF-SHA384",
+                true,
+                1568,
+            ),
+            (4, "pqc-cnsa2", "mlkem1024", "HKDF-SHA384", false, 1568),
+        ];
+        // Client metadata that may accompany the structure. It is stored as
+        // received and is not covered by payload_cipher_hash.
+        const ALLOWED_EXTRA_FIELDS: &[&str] = &[
+            "profile",
+            "keyWrapParams",
+            "key_wrap_params",
+            "recipientWraps",
+            "recipient_wraps",
+        ];
+        const WRAP_NONCE_SIZE: usize = 12;
         const RECIPIENT_ENC_SIZE: usize = 32;
         const RECIPIENT_CT_SIZE: usize = 48;
 
@@ -759,11 +790,10 @@ impl<R: AgentKeyRegistry> VesSequencer<R> {
                 Ok(bytes)
             };
 
-        // Accept enc_version 1 (legacy), 2 (hybrid), 3 (strict)
-        if encrypted.enc_version == 0 || encrypted.enc_version > 3 {
+        if encrypted.enc_version == 0 || encrypted.enc_version > 4 {
             return Some(reject(
                 "payload_encrypted.enc_version",
-                "enc_version must be 1, 2, or 3".to_string(),
+                "enc_version must be 1, 2, 3, or 4".to_string(),
             ));
         }
 
@@ -774,27 +804,38 @@ impl<R: AgentKeyRegistry> VesSequencer<R> {
             ));
         }
 
-        if !ACCEPTED_HPKE_MODES.contains(&encrypted.hpke.mode.as_str()) {
+        // The version, mode, KEM and KDF are checked together: none of them
+        // is covered by payload_cipher_hash for versions 2 to 4, so a payload
+        // must not be able to carry a label its recipient entries contradict.
+        let Some(&(_, _, kem, kdf, has_x25519, kem_ct_size)) =
+            SUITES.iter().find(|(version, mode, kem, kdf, _, _)| {
+                *version == encrypted.enc_version
+                    && *mode == encrypted.hpke.mode
+                    && *kem == encrypted.hpke.kem
+                    && *kdf == encrypted.hpke.kdf
+            })
+        else {
             return Some(reject(
-                "payload_encrypted.hpke.mode",
+                "payload_encrypted.hpke",
                 format!(
-                    "hpke.mode must be one of: {}",
-                    ACCEPTED_HPKE_MODES.join(", ")
+                    "unsupported combination of enc_version {}, hpke.mode {:?}, hpke.kem {:?} and hpke.kdf {:?}",
+                    encrypted.enc_version,
+                    encrypted.hpke.mode,
+                    encrypted.hpke.kem,
+                    encrypted.hpke.kdf
                 ),
             ));
-        }
+        };
+        let is_kem_wrap = kem_ct_size != 0;
 
-        if !ACCEPTED_HPKE_KEMS.contains(&encrypted.hpke.kem.as_str()) {
+        if let Some(field) = encrypted
+            .extra
+            .keys()
+            .find(|field| !ALLOWED_EXTRA_FIELDS.contains(&field.as_str()))
+        {
             return Some(reject(
-                "payload_encrypted.hpke.kem",
-                format!("hpke.kem must be one of: {}", ACCEPTED_HPKE_KEMS.join(", ")),
-            ));
-        }
-
-        if encrypted.hpke.kdf != EXPECTED_HPKE_KDF {
-            return Some(reject(
-                "payload_encrypted.hpke.kdf",
-                format!("hpke.kdf must be {}", EXPECTED_HPKE_KDF),
+                "payload_encrypted",
+                format!("unknown field {field:?}"),
             ));
         }
 
@@ -864,6 +905,32 @@ impl<R: AgentKeyRegistry> VesSequencer<R> {
             ));
         }
 
+        let wrap_alg = format!("{kem}+{}", kdf.to_ascii_lowercase());
+        let sized = |field: &str,
+                     value: Option<&str>,
+                     size: usize|
+         -> std::result::Result<(), VesRejectedEvent> {
+            let path = format!("payload_encrypted.recipients.{field}");
+            let value = value.ok_or_else(|| reject(&path, format!("{field} is required")))?;
+            let bytes = decode_base64(&path, value)?;
+            if bytes.len() != size {
+                return Err(reject(
+                    &path,
+                    format!("{field} must decode to {size} bytes"),
+                ));
+            }
+            Ok(())
+        };
+        let absent = |field: &str, present: bool| -> std::result::Result<(), VesRejectedEvent> {
+            if present {
+                return Err(reject(
+                    &format!("payload_encrypted.recipients.{field}"),
+                    format!("{field} is not allowed for hpke.kem {kem:?}"),
+                ));
+            }
+            Ok(())
+        };
+
         let mut last_kid: Option<u32> = None;
         for recipient in &encrypted.recipients {
             if let Some(prev) = last_kid {
@@ -876,28 +943,72 @@ impl<R: AgentKeyRegistry> VesSequencer<R> {
             }
             last_kid = Some(recipient.recipient_kid);
 
-            let enc =
-                match decode_base64("payload_encrypted.recipients.enc_b64u", &recipient.enc_b64u) {
-                    Ok(bytes) => bytes,
-                    Err(rejection) => return Some(rejection),
-                };
-            if enc.len() != RECIPIENT_ENC_SIZE {
+            if let Some(field) = recipient.extra.keys().next() {
                 return Some(reject(
-                    "payload_encrypted.recipients.enc_b64u",
-                    format!("enc_b64u must decode to {RECIPIENT_ENC_SIZE} bytes"),
+                    "payload_encrypted.recipients",
+                    format!("unknown recipient field {field:?}"),
                 ));
             }
 
-            let ct = match decode_base64("payload_encrypted.recipients.ct_b64u", &recipient.ct_b64u)
-            {
-                Ok(bytes) => bytes,
-                Err(rejection) => return Some(rejection),
-            };
-            if ct.len() != RECIPIENT_CT_SIZE {
-                return Some(reject(
-                    "payload_encrypted.recipients.ct_b64u",
-                    format!("ct_b64u must decode to {RECIPIENT_CT_SIZE} bytes"),
-                ));
+            let checked = if is_kem_wrap {
+                // Every recipient must carry the wrap the envelope declares,
+                // so a post-quantum label cannot sit over X25519-only entries.
+                (if recipient.wrap_alg.as_deref() == Some(wrap_alg.as_str()) {
+                    Ok(())
+                } else {
+                    Err(reject(
+                        "payload_encrypted.recipients.wrap_alg",
+                        format!("wrap_alg must be {wrap_alg:?}"),
+                    ))
+                })
+                .and_then(|()| absent("enc_b64u", !recipient.enc_b64u.is_empty()))
+                .and_then(|()| {
+                    if has_x25519 {
+                        sized(
+                            "x25519_enc_b64u",
+                            recipient.x25519_enc_b64u.as_deref(),
+                            RECIPIENT_ENC_SIZE,
+                        )
+                    } else {
+                        absent("x25519_enc_b64u", recipient.x25519_enc_b64u.is_some())
+                    }
+                })
+                .and_then(|()| {
+                    sized(
+                        "mlkem_ct_b64u",
+                        recipient.mlkem_ct_b64u.as_deref(),
+                        kem_ct_size,
+                    )
+                })
+                .and_then(|()| {
+                    sized(
+                        "wrap_nonce_b64u",
+                        recipient.wrap_nonce_b64u.as_deref(),
+                        WRAP_NONCE_SIZE,
+                    )
+                })
+            } else {
+                absent("wrap_alg", recipient.wrap_alg.is_some())
+                    .and_then(|()| absent("x25519_enc_b64u", recipient.x25519_enc_b64u.is_some()))
+                    .and_then(|()| absent("mlkem_ct_b64u", recipient.mlkem_ct_b64u.is_some()))
+                    .and_then(|()| absent("wrap_nonce_b64u", recipient.wrap_nonce_b64u.is_some()))
+                    .and_then(|()| {
+                        sized(
+                            "enc_b64u",
+                            Some(recipient.enc_b64u.as_str()),
+                            RECIPIENT_ENC_SIZE,
+                        )
+                    })
+            }
+            .and_then(|()| {
+                sized(
+                    "ct_b64u",
+                    Some(recipient.ct_b64u.as_str()),
+                    RECIPIENT_CT_SIZE,
+                )
+            });
+            if let Err(rejection) = checked {
+                return Some(rejection);
             }
         }
 
@@ -2170,7 +2281,9 @@ mod tests {
                 recipient_kid: 1,
                 enc_b64u: "AA".to_string(),
                 ct_b64u: "AA".to_string(),
+                ..Recipient::default()
             }],
+            extra: Default::default(),
         }
     }
 
@@ -2192,6 +2305,7 @@ mod tests {
             recipient_kid: kid,
             enc_b64u: base64_url_encode(&enc),
             ct_b64u: base64_url_encode(&ct),
+            ..Recipient::default()
         }
     }
 
@@ -2208,6 +2322,7 @@ mod tests {
             tag_b64u: base64_url_encode(&tag),
             hpke: HpkeParams::default(),
             recipients: vec![recipient(1, 4)],
+            extra: Default::default(),
         }
     }
 
@@ -2227,6 +2342,7 @@ mod tests {
         let payload_plain_hash: Hash256 = [9u8; 32];
 
         let aad_params = PayloadAadParams {
+            ves_version: 1,
             tenant_id: &tenant_id.0,
             store_id: &store_id.0,
             event_id: &event_id,
@@ -2438,7 +2554,7 @@ mod tests {
 
         match rejection.reason {
             VesRejectionReason::SchemaValidation(field) => {
-                assert_eq!(field, "payload_encrypted.hpke.mode");
+                assert_eq!(field, "payload_encrypted.hpke");
             }
             other => panic!("unexpected rejection: {:?}", other),
         }
@@ -2539,6 +2655,268 @@ mod tests {
             other => panic!("unexpected rejection: {:?}", other),
         }
         assert!(rejection.message.contains("hybrid profile"));
+    }
+
+    #[tokio::test]
+    async fn validate_event_rejects_ml_kem_label_over_x25519_recipients() {
+        // An X25519-wrapped payload relabelled as ML-KEM-1024 must not be
+        // stored as post-quantum under any profile.
+        for profile in ["legacy", "hybrid", "pqc-strict", "cnsa-2.0"] {
+            let signing_key = AgentSigningKey::generate();
+            let mut payload_encrypted = valid_payload_encrypted();
+            payload_encrypted.enc_version = 4;
+            payload_encrypted.hpke.mode = "pqc-cnsa2".to_string();
+            payload_encrypted.hpke.kem = "mlkem1024".to_string();
+            payload_encrypted.hpke.kdf = "HKDF-SHA384".to_string();
+            let event = build_encrypted_event(&signing_key, payload_encrypted);
+
+            let registry = Arc::new(InMemoryAgentKeyRegistry::new());
+            register_key(&registry, &event, &signing_key).await;
+            let sequencer = sequencer(registry, false).with_security_profile(profile);
+
+            let rejection = sequencer
+                .validate_event(&event)
+                .await
+                .unwrap_or_else(|| panic!("expected rejection under {profile}"));
+            match rejection.reason {
+                VesRejectionReason::SchemaValidation(field) => {
+                    assert_eq!(field, "payload_encrypted.recipients.wrap_alg", "{profile}")
+                }
+                other => panic!("unexpected rejection under {profile}: {other:?}"),
+            }
+        }
+    }
+
+    fn client_kem_vectors() -> Vec<(String, PayloadEncrypted)> {
+        let doc: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../tests/vectors/ves_enc_kem_client_vectors.json"
+        ))
+        .unwrap();
+        doc["vectors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|vector| vector["payload_encrypted"]["enc_version"] != 1)
+            .map(|vector| {
+                (
+                    vector["name"].as_str().unwrap().to_string(),
+                    serde_json::from_value(vector["payload_encrypted"].clone()).unwrap(),
+                )
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn validate_payload_encrypted_admits_client_ml_kem_payloads_by_profile() {
+        // Which client payloads each profile admits.
+        let expected: &[(&str, &[&str])] = &[
+            (
+                "legacy",
+                &[
+                    "x25519+mlkem768",
+                    "mlkem768",
+                    "x25519+mlkem1024",
+                    "mlkem1024",
+                    "mlkem1024-cnsa2",
+                ],
+            ),
+            (
+                "hybrid",
+                &[
+                    "x25519+mlkem768",
+                    "mlkem768",
+                    "x25519+mlkem1024",
+                    "mlkem1024",
+                    "mlkem1024-cnsa2",
+                ],
+            ),
+            ("pqc-strict", &["mlkem768", "mlkem1024", "mlkem1024-cnsa2"]),
+            // ML-KEM-1024 with HKDF-SHA256 is not CNSA 2.0; only the SHA-384 wrap is.
+            ("cnsa-2.0", &["mlkem1024-cnsa2"]),
+        ];
+        for (profile, admitted) in expected {
+            let registry = Arc::new(InMemoryAgentKeyRegistry::new());
+            let sequencer = sequencer(registry, true).with_security_profile(*profile);
+            let accepted: Vec<String> = client_kem_vectors()
+                .into_iter()
+                .filter(|(_, payload)| {
+                    sequencer
+                        .validate_payload_encrypted(Uuid::new_v4(), payload)
+                        .is_none()
+                })
+                .map(|(name, _)| name)
+                .collect();
+            assert_eq!(&accepted, admitted, "{profile}");
+        }
+    }
+
+    #[test]
+    fn client_ml_kem_event_passes_payload_hash_verification() {
+        // The whole envelope path: the AAD is rebuilt from the event's own
+        // fields (including ves_version) and must lead to the cipher hash
+        // the client signed.
+        let doc: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../tests/vectors/ves_enc_kem_client_vectors.json"
+        ))
+        .unwrap();
+        let uuid = |key: &str| Uuid::parse_str(doc[key].as_str().unwrap()).unwrap();
+        let hash32 = |value: &serde_json::Value| -> Hash256 {
+            hex::decode(value.as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap()
+        };
+        let signing_key = AgentSigningKey::generate();
+        let mut checked = 0;
+        for vector in doc["vectors"].as_array().unwrap() {
+            let payload: PayloadEncrypted =
+                serde_json::from_value(vector["payload_encrypted"].clone()).unwrap();
+            if payload.enc_version == 1 {
+                continue;
+            }
+            let mut event = build_encrypted_event(&signing_key, payload);
+            event.ves_version = doc["ves_version"].as_u64().unwrap() as u32;
+            event.tenant_id = TenantId::from_uuid(uuid("tenant_id"));
+            event.store_id = StoreId::from_uuid(uuid("store_id"));
+            event.event_id = uuid("event_id");
+            event.source_agent_id = AgentId::from_uuid(uuid("source_agent_id"));
+            event.agent_key_id = AgentKeyId::new(doc["agent_key_id"].as_u64().unwrap() as u32);
+            event.entity_id = doc["entity_id"].as_str().unwrap().to_string();
+            event.created_at = doc["created_at"].as_str().unwrap().to_string();
+            event.payload_plain_hash = hash32(&vector["payload_plain_hash"]);
+            event.payload_cipher_hash = hash32(&vector["payload_cipher_hash"]);
+            assert!(event.verify_payload_hash(), "{}", vector["name"]);
+
+            // The hash is bound to the event it was computed for.
+            event.entity_id.push('x');
+            assert!(!event.verify_payload_hash(), "{}", vector["name"]);
+            checked += 1;
+        }
+        assert_eq!(checked, 5);
+    }
+
+    #[tokio::test]
+    async fn validate_payload_encrypted_rejects_malformed_ml_kem_recipients() {
+        let registry = Arc::new(InMemoryAgentKeyRegistry::new());
+        let sequencer = sequencer(registry, true);
+        let vectors = client_kem_vectors();
+        let vector = |name: &str| {
+            vectors
+                .iter()
+                .find(|(candidate, _)| candidate == name)
+                .unwrap()
+                .1
+                .clone()
+        };
+        let field_of = |payload: &PayloadEncrypted| -> String {
+            match sequencer
+                .validate_payload_encrypted(Uuid::new_v4(), payload)
+                .expect("expected rejection")
+                .reason
+            {
+                VesRejectionReason::SchemaValidation(field) => field,
+                other => panic!("unexpected rejection: {other:?}"),
+            }
+        };
+
+        // ML-KEM-768 ciphertext under an ML-KEM-1024 label.
+        let mut short = vector("mlkem1024");
+        short.recipients[0].mlkem_ct_b64u = vector("mlkem768").recipients[0].mlkem_ct_b64u.clone();
+        assert_eq!(
+            field_of(&short),
+            "payload_encrypted.recipients.mlkem_ct_b64u"
+        );
+
+        // A strict payload carrying an X25519 share, and a hybrid missing one.
+        let mut extra_share = vector("mlkem1024");
+        extra_share.recipients[0].x25519_enc_b64u = vector("x25519+mlkem1024").recipients[0]
+            .x25519_enc_b64u
+            .clone();
+        assert_eq!(
+            field_of(&extra_share),
+            "payload_encrypted.recipients.x25519_enc_b64u"
+        );
+        let mut missing_share = vector("x25519+mlkem1024");
+        missing_share.recipients[0].x25519_enc_b64u = None;
+        assert_eq!(
+            field_of(&missing_share),
+            "payload_encrypted.recipients.x25519_enc_b64u"
+        );
+
+        // A SHA-256 wrap relabelled as the CNSA 2.0 suite.
+        let mut relabelled = vector("mlkem1024");
+        relabelled.hpke.mode = "pqc-cnsa2".to_string();
+        relabelled.hpke.kdf = "HKDF-SHA384".to_string();
+        assert_eq!(
+            field_of(&relabelled),
+            "payload_encrypted.recipients.wrap_alg"
+        );
+
+        // Version, mode, KEM and KDF must form a known suite.
+        let mut wrong_version = vector("mlkem768");
+        wrong_version.enc_version = 4;
+        assert_eq!(field_of(&wrong_version), "payload_encrypted.hpke");
+        let mut wrong_kdf = vector("mlkem768");
+        wrong_kdf.hpke.kdf = "HKDF-SHA384".to_string();
+        assert_eq!(field_of(&wrong_kdf), "payload_encrypted.hpke");
+
+        // Fields the sequencer does not know are refused, not stored.
+        let mut unknown_recipient_field = vector("mlkem1024");
+        unknown_recipient_field.recipients[0]
+            .extra
+            .insert("pq_kem_ct_b64u".to_string(), serde_json::json!("AA"));
+        assert_eq!(
+            field_of(&unknown_recipient_field),
+            "payload_encrypted.recipients"
+        );
+        let mut unknown_field = vector("mlkem1024");
+        unknown_field
+            .extra
+            .insert("note".to_string(), serde_json::json!("x"));
+        assert_eq!(field_of(&unknown_field), "payload_encrypted");
+
+        // Client metadata is allowed alongside the structure.
+        let mut with_metadata = vector("mlkem1024");
+        with_metadata.extra.insert(
+            "keyWrapParams".to_string(),
+            serde_json::json!({"scheme": 4, "kdf": "HKDF-SHA256", "aead": "AES-256-GCM"}),
+        );
+        with_metadata
+            .extra
+            .insert("recipientWraps".to_string(), serde_json::json!([]));
+        assert!(sequencer
+            .validate_payload_encrypted(Uuid::new_v4(), &with_metadata)
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn validate_event_rejects_legacy_scheme_under_cnsa2_profile() {
+        let signing_key = AgentSigningKey::generate();
+        let event = VesEventEnvelope::new_plaintext(
+            TenantId::new(),
+            StoreId::new(),
+            AgentId::new(),
+            AgentKeyId::default(),
+            EntityType::order(),
+            "order-123",
+            EventType::from(EventType::ORDER_CREATED),
+            serde_json::json!({"amount": 100}),
+            &signing_key,
+        );
+
+        let registry = Arc::new(InMemoryAgentKeyRegistry::new());
+        register_key(&registry, &event, &signing_key).await;
+        let sequencer = sequencer(registry, false).with_security_profile("cnsa-2.0");
+
+        let rejection = sequencer
+            .validate_event(&event)
+            .await
+            .expect("expected rejection");
+        assert!(matches!(
+            rejection.reason,
+            VesRejectionReason::InvalidSignature
+        ));
+        assert!(rejection.message.contains("cnsa-2.0 profile"));
     }
 
     #[tokio::test]
@@ -2684,6 +3062,7 @@ mod tests {
         changed_bundle.agent_signature_bundle = Some(ParsedSignatureBundle {
             ed25519_signature: Some(vec![1; 64]),
             ml_dsa_65_signature: None,
+            pq_signature: None,
         });
         assert!(!VesSequencer::<InMemoryAgentKeyRegistry>::is_exact_replay(
             &existing,

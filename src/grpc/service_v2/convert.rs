@@ -93,6 +93,17 @@ pub(crate) fn payload_kind_from_proto(value: i32) -> Result<PayloadKind, Status>
     }
 }
 
+/// Wire value of the key-wrap scheme for an ML-KEM `hpke.kem`.
+fn kem_wrap_scheme(kem: &str) -> Option<v2::KeyWrapScheme> {
+    match kem {
+        "mlkem768" => Some(v2::KeyWrapScheme::MlKem768),
+        "x25519+mlkem768" => Some(v2::KeyWrapScheme::X25519MlKem768),
+        "mlkem1024" => Some(v2::KeyWrapScheme::MlKem1024),
+        "x25519+mlkem1024" => Some(v2::KeyWrapScheme::X25519MlKem1024),
+        _ => None,
+    }
+}
+
 pub(crate) fn encrypted_from_proto(
     payload: &v2::EncryptedPayload,
 ) -> Result<PayloadEncrypted, Status> {
@@ -101,8 +112,8 @@ pub(crate) fn encrypted_from_proto(
     } else {
         payload.enc_version
     };
-    if enc_version != 1 {
-        return Err(Status::invalid_argument("enc_version must be 1"));
+    if !(1..=4).contains(&enc_version) {
+        return Err(Status::invalid_argument("enc_version must be 1, 2, 3 or 4"));
     }
     if payload.nonce.len() != NONCE_SIZE {
         return Err(Status::invalid_argument("nonce must be 12 bytes"));
@@ -122,15 +133,70 @@ pub(crate) fn encrypted_from_proto(
         })
         .unwrap_or_default();
 
-    let recipients = payload
-        .recipients
-        .iter()
-        .map(|recipient| Recipient {
-            recipient_kid: recipient.recipient_kid,
-            enc_b64u: base64_url_encode(&recipient.ephemeral_public_key),
-            ct_b64u: base64_url_encode(&recipient.wrapped_dek),
-        })
-        .collect();
+    let recipients = if enc_version == 1 {
+        payload
+            .recipients
+            .iter()
+            .map(|recipient| Recipient {
+                recipient_kid: recipient.recipient_kid,
+                enc_b64u: base64_url_encode(&recipient.ephemeral_public_key),
+                ct_b64u: base64_url_encode(&recipient.wrapped_dek),
+                ..Recipient::default()
+            })
+            .collect()
+    } else {
+        // ML-KEM recipients travel in `recipient_wraps`. The client hashed
+        // them as JSON entries, so rebuild exactly those entries: the wrap
+        // algorithm is the envelope KEM and KDF, and each wrap must declare
+        // the matching scheme. Validation checks the sizes afterwards.
+        if payload.hpke.is_none() {
+            return Err(Status::invalid_argument(
+                "hpke is required for enc_version 2, 3 and 4",
+            ));
+        }
+        let scheme = kem_wrap_scheme(&hpke.kem)
+            .ok_or_else(|| Status::invalid_argument("unsupported hpke.kem"))?;
+        if payload.recipient_wraps.is_empty() {
+            return Err(Status::invalid_argument(
+                "recipient_wraps is required for enc_version 2, 3 and 4",
+            ));
+        }
+        let wrap_alg = format!("{}+{}", hpke.kem, hpke.kdf.to_ascii_lowercase());
+        let optional = |bytes: &[u8]| (!bytes.is_empty()).then(|| base64_url_encode(bytes));
+        payload
+            .recipient_wraps
+            .iter()
+            .map(|wrap| {
+                if wrap.wrap_scheme != scheme as i32 {
+                    return Err(Status::invalid_argument(
+                        "recipient_wraps.wrap_scheme does not match hpke.kem",
+                    ));
+                }
+                if !wrap.ml_kem_ciphertext.is_empty()
+                    && !wrap.pq_kem_ciphertext.is_empty()
+                    && wrap.ml_kem_ciphertext != wrap.pq_kem_ciphertext
+                {
+                    return Err(Status::invalid_argument(
+                        "recipient_wraps carries two different ML-KEM ciphertexts",
+                    ));
+                }
+                let kem_ciphertext = if wrap.ml_kem_ciphertext.is_empty() {
+                    &wrap.pq_kem_ciphertext
+                } else {
+                    &wrap.ml_kem_ciphertext
+                };
+                Ok(Recipient {
+                    recipient_kid: wrap.recipient_kid,
+                    ct_b64u: base64_url_encode(&wrap.wrapped_key),
+                    wrap_alg: Some(wrap_alg.clone()),
+                    x25519_enc_b64u: optional(&wrap.x25519_enc),
+                    mlkem_ct_b64u: optional(kem_ciphertext),
+                    wrap_nonce_b64u: optional(&wrap.wrap_nonce),
+                    ..Recipient::default()
+                })
+            })
+            .collect::<Result<Vec<_>, Status>>()?
+    };
 
     Ok(PayloadEncrypted {
         enc_version,
@@ -140,6 +206,7 @@ pub(crate) fn encrypted_from_proto(
         tag_b64u: base64_url_encode(&payload.tag),
         hpke,
         recipients,
+        extra: Default::default(),
     })
 }
 
@@ -159,17 +226,60 @@ pub(crate) fn encrypted_to_proto(
     let ciphertext = base64_url_decode(&payload.ciphertext_b64u)
         .map_err(|_| Status::internal("invalid encrypted ciphertext"))?;
 
+    let decode = |value: Option<&str>, what: &'static str| -> Result<Vec<u8>, Status> {
+        value
+            .map(|value| base64_url_decode(value).map_err(|_| Status::internal(what)))
+            .transpose()
+            .map(Option::unwrap_or_default)
+    };
+
     let mut recipients = Vec::with_capacity(payload.recipients.len());
-    for recipient in &payload.recipients {
-        let enc = base64_url_decode(&recipient.enc_b64u)
-            .map_err(|_| Status::internal("invalid recipient enc"))?;
-        let wrapped = base64_url_decode(&recipient.ct_b64u)
-            .map_err(|_| Status::internal("invalid recipient wrapped_dek"))?;
-        recipients.push(v2::RecipientKey {
-            recipient_kid: recipient.recipient_kid,
-            ephemeral_public_key: enc,
-            wrapped_dek: wrapped,
+    let mut recipient_wraps = Vec::new();
+    let mut key_wrap_params = None;
+    if payload.enc_version == 1 {
+        for recipient in &payload.recipients {
+            recipients.push(v2::RecipientKey {
+                recipient_kid: recipient.recipient_kid,
+                ephemeral_public_key: decode(Some(&recipient.enc_b64u), "invalid recipient enc")?,
+                wrapped_dek: decode(Some(&recipient.ct_b64u), "invalid recipient wrapped_dek")?,
+            });
+        }
+    } else {
+        let scheme = kem_wrap_scheme(&payload.hpke.kem)
+            .ok_or_else(|| Status::internal("invalid encrypted hpke.kem"))?;
+        key_wrap_params = Some(v2::KeyWrapParams {
+            scheme: scheme as i32,
+            kdf: payload.hpke.kdf.clone(),
+            aead: payload.hpke.aead.clone(),
         });
+        for recipient in &payload.recipients {
+            let wrapped_key = decode(Some(&recipient.ct_b64u), "invalid recipient wrapped key")?;
+            // The legacy list mirrors what the client sends: the wrapped
+            // key with no X25519 encapsulation.
+            recipients.push(v2::RecipientKey {
+                recipient_kid: recipient.recipient_kid,
+                ephemeral_public_key: Vec::new(),
+                wrapped_dek: wrapped_key.clone(),
+            });
+            recipient_wraps.push(v2::RecipientKeyWrap {
+                recipient_kid: recipient.recipient_kid,
+                wrap_scheme: scheme as i32,
+                x25519_enc: decode(
+                    recipient.x25519_enc_b64u.as_deref(),
+                    "invalid recipient x25519 enc",
+                )?,
+                ml_kem_ciphertext: decode(
+                    recipient.mlkem_ct_b64u.as_deref(),
+                    "invalid recipient ML-KEM ciphertext",
+                )?,
+                wrap_nonce: decode(
+                    recipient.wrap_nonce_b64u.as_deref(),
+                    "invalid recipient wrap nonce",
+                )?,
+                wrapped_key,
+                pq_kem_ciphertext: Vec::new(),
+            });
+        }
     }
 
     Ok(v2::EncryptedPayload {
@@ -185,8 +295,8 @@ pub(crate) fn encrypted_to_proto(
             aead: payload.hpke.aead.clone(),
         }),
         recipients,
-        key_wrap_params: None,
-        recipient_wraps: Vec::new(),
+        key_wrap_params,
+        recipient_wraps,
     })
 }
 
@@ -237,6 +347,7 @@ pub(crate) fn to_proto_event(event: &SequencedVesEvent) -> Result<SequencedEvent
             .map(|bundle| SignatureBundle {
                 ed25519_signature: bundle.ed25519_signature.clone().unwrap_or_default(),
                 ml_dsa_65_signature: bundle.ml_dsa_65_signature.clone().unwrap_or_default(),
+                pq_signature: bundle.pq_signature.clone().unwrap_or_default(),
             });
 
     // Receipt PQC signature fields — populated when apply_receipt_signature is called
@@ -295,6 +406,7 @@ pub(crate) fn apply_receipt_signature(
         event.receipt_signature_bundle = Some(SignatureBundle {
             ed25519_signature: bundle.ed25519_signature.clone().unwrap_or_default(),
             ml_dsa_65_signature: bundle.ml_dsa_65_signature.clone().unwrap_or_default(),
+            pq_signature: bundle.pq_signature.clone().unwrap_or_default(),
         });
     }
 }
@@ -407,6 +519,7 @@ pub(crate) fn from_proto_event(proto: &EventEnvelope) -> Result<VesEventEnvelope
 
     let payload_aad = payload_encrypted.as_ref().map(|_| {
         compute_payload_aad(&PayloadAadParams {
+            ves_version,
             tenant_id: &tenant_id,
             store_id: &store_id,
             event_id: &event_id,
@@ -448,8 +561,8 @@ pub(crate) fn from_proto_event(proto: &EventEnvelope) -> Result<VesEventEnvelope
     let sig_scheme = DomainSignatureScheme::from_i32(proto.agent_signature_scheme);
 
     let agent_signature: [u8; 64] = match sig_scheme {
-        // For PQC-strict (ML-DSA-65 only), the legacy field may be empty
-        DomainSignatureScheme::MlDsa65 => {
+        // For PQC-only schemes, the legacy Ed25519 field may be empty
+        DomainSignatureScheme::MlDsa65 | DomainSignatureScheme::MlDsa87 => {
             if proto.agent_signature.is_empty() {
                 [0u8; 64]
             } else {
@@ -486,6 +599,11 @@ pub(crate) fn from_proto_event(proto: &EventEnvelope) -> Result<VesEventEnvelope
                     None
                 } else {
                     Some(bundle.ml_dsa_65_signature.clone())
+                },
+                pq_signature: if bundle.pq_signature.is_empty() {
+                    None
+                } else {
+                    Some(bundle.pq_signature.clone())
                 },
             });
 
@@ -571,5 +689,50 @@ mod tests {
     fn durable_ack_accepts_empty_receipt_list() {
         let ack = ack(Vec::new(), 10);
         assert_eq!(durable_ack_sequence(&ack, 10).unwrap(), 10);
+    }
+
+    #[test]
+    fn ml_kem_payloads_survive_the_proto_round_trip_unchanged() {
+        // The cipher hash covers the recipient entries as JSON, so the gRPC
+        // path must rebuild exactly the entries the client hashed.
+        let doc: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../tests/vectors/ves_enc_kem_client_vectors.json"
+        ))
+        .unwrap();
+        let mut checked = 0;
+        for vector in doc["vectors"].as_array().unwrap() {
+            let name = vector["name"].as_str().unwrap();
+            let original: PayloadEncrypted =
+                serde_json::from_value(vector["payload_encrypted"].clone()).unwrap();
+            let proto = encrypted_to_proto(&original).unwrap();
+            let rebuilt = encrypted_from_proto(&proto).unwrap();
+            assert_eq!(rebuilt.enc_version, original.enc_version, "{name}");
+            assert_eq!(rebuilt.recipients, original.recipients, "{name}");
+            assert_eq!(rebuilt.nonce_b64u, original.nonce_b64u, "{name}");
+            assert_eq!(rebuilt.ciphertext_b64u, original.ciphertext_b64u, "{name}");
+            assert_eq!(rebuilt.tag_b64u, original.tag_b64u, "{name}");
+            assert_eq!(rebuilt.hpke.kem, original.hpke.kem, "{name}");
+            assert_eq!(rebuilt.hpke.kdf, original.hpke.kdf, "{name}");
+
+            if original.enc_version == 1 {
+                assert!(proto.recipient_wraps.is_empty(), "{name}");
+                continue;
+            }
+            assert_eq!(
+                proto.recipient_wraps.len(),
+                original.recipients.len(),
+                "{name}"
+            );
+
+            // A wrap that declares a different scheme than the envelope is refused.
+            let mut mismatched = proto.clone();
+            mismatched.recipient_wraps[0].wrap_scheme = v2::KeyWrapScheme::X25519HkdfSha256 as i32;
+            assert!(encrypted_from_proto(&mismatched).is_err(), "{name}");
+            let mut no_wraps = proto.clone();
+            no_wraps.recipient_wraps.clear();
+            assert!(encrypted_from_proto(&no_wraps).is_err(), "{name}");
+            checked += 1;
+        }
+        assert_eq!(checked, 5);
     }
 }

@@ -6,6 +6,9 @@ pub struct SignatureBundle {
     pub ed25519_signature: ::prost::alloc::vec::Vec<u8>,
     #[prost(bytes = "vec", tag = "2")]
     pub ml_dsa_65_signature: ::prost::alloc::vec::Vec<u8>,
+    /// Post-quantum signature for schemes above ML-DSA-65 (ML-DSA-87).
+    #[prost(bytes = "vec", tag = "3")]
+    pub pq_signature: ::prost::alloc::vec::Vec<u8>,
 }
 /// PublicKeyBundle carries algorithm-aware public key material.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -18,6 +21,12 @@ pub struct PublicKeyBundle {
     pub x25519_public_key: ::prost::alloc::vec::Vec<u8>,
     #[prost(bytes = "vec", tag = "4")]
     pub ml_kem_768_public_key: ::prost::alloc::vec::Vec<u8>,
+    /// Post-quantum signing key for algorithms above ML-DSA-65 (ML-DSA-87).
+    #[prost(bytes = "vec", tag = "5")]
+    pub pq_signing_public_key: ::prost::alloc::vec::Vec<u8>,
+    /// Post-quantum encryption key for algorithms above ML-KEM-768 (ML-KEM-1024).
+    #[prost(bytes = "vec", tag = "6")]
+    pub pq_encryption_public_key: ::prost::alloc::vec::Vec<u8>,
 }
 /// ProofOfPossessionBundle carries proof-of-possession signatures for a key bundle.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -26,6 +35,9 @@ pub struct ProofOfPossessionBundle {
     pub ed25519_pop: ::prost::alloc::vec::Vec<u8>,
     #[prost(bytes = "vec", tag = "2")]
     pub ml_dsa_65_pop: ::prost::alloc::vec::Vec<u8>,
+    /// Proof of possession made with the key in pq_signing_public_key.
+    #[prost(bytes = "vec", tag = "3")]
+    pub pq_pop: ::prost::alloc::vec::Vec<u8>,
 }
 /// KeyWrapParams generalizes payload key wrapping beyond legacy HPKE-only profiles.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -52,6 +64,9 @@ pub struct RecipientKeyWrap {
     pub wrap_nonce: ::prost::alloc::vec::Vec<u8>,
     #[prost(bytes = "vec", tag = "6")]
     pub wrapped_key: ::prost::alloc::vec::Vec<u8>,
+    /// KEM ciphertext for schemes above ML-KEM-768 (ML-KEM-1024).
+    #[prost(bytes = "vec", tag = "7")]
+    pub pq_kem_ciphertext: ::prost::alloc::vec::Vec<u8>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct EventEnvelope {
@@ -611,6 +626,13 @@ pub enum SignatureScheme {
     Ed25519 = 1,
     MlDsa65 = 2,
     Ed25519MlDsa65 = 3,
+    /// CNSA 2.0 (NIST category 5) schemes.
+    MlDsa87 = 4,
+    Ed25519MlDsa87 = 5,
+    /// Reserved for clients that sign with SLH-DSA. This sequencer does not
+    /// verify SLH-DSA and rejects both values.
+    SlhDsaSha2128s = 6,
+    Ed25519SlhDsaSha2128s = 7,
 }
 impl SignatureScheme {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -623,6 +645,10 @@ impl SignatureScheme {
             Self::Ed25519 => "SIGNATURE_SCHEME_ED25519",
             Self::MlDsa65 => "SIGNATURE_SCHEME_ML_DSA_65",
             Self::Ed25519MlDsa65 => "SIGNATURE_SCHEME_ED25519_ML_DSA_65",
+            Self::MlDsa87 => "SIGNATURE_SCHEME_ML_DSA_87",
+            Self::Ed25519MlDsa87 => "SIGNATURE_SCHEME_ED25519_ML_DSA_87",
+            Self::SlhDsaSha2128s => "SIGNATURE_SCHEME_SLH_DSA_SHA2_128S",
+            Self::Ed25519SlhDsaSha2128s => "SIGNATURE_SCHEME_ED25519_SLH_DSA_SHA2_128S",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -632,6 +658,12 @@ impl SignatureScheme {
             "SIGNATURE_SCHEME_ED25519" => Some(Self::Ed25519),
             "SIGNATURE_SCHEME_ML_DSA_65" => Some(Self::MlDsa65),
             "SIGNATURE_SCHEME_ED25519_ML_DSA_65" => Some(Self::Ed25519MlDsa65),
+            "SIGNATURE_SCHEME_ML_DSA_87" => Some(Self::MlDsa87),
+            "SIGNATURE_SCHEME_ED25519_ML_DSA_87" => Some(Self::Ed25519MlDsa87),
+            "SIGNATURE_SCHEME_SLH_DSA_SHA2_128S" => Some(Self::SlhDsaSha2128s),
+            "SIGNATURE_SCHEME_ED25519_SLH_DSA_SHA2_128S" => {
+                Some(Self::Ed25519SlhDsaSha2128s)
+            }
             _ => None,
         }
     }
@@ -647,6 +679,14 @@ pub enum KeyAlgorithm {
     MlKem768 = 4,
     Ed25519MlDsa65 = 5,
     X25519MlKem768 = 6,
+    /// CNSA 2.0 (NIST category 5) algorithms.
+    MlDsa87 = 7,
+    MlKem1024 = 8,
+    Ed25519MlDsa87 = 9,
+    X25519MlKem1024 = 10,
+    /// Reserved; rejected by this sequencer.
+    SlhDsaSha2128s = 11,
+    Ed25519SlhDsaSha2128s = 12,
 }
 impl KeyAlgorithm {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -662,6 +702,12 @@ impl KeyAlgorithm {
             Self::MlKem768 => "KEY_ALGORITHM_ML_KEM_768",
             Self::Ed25519MlDsa65 => "KEY_ALGORITHM_ED25519_ML_DSA_65",
             Self::X25519MlKem768 => "KEY_ALGORITHM_X25519_ML_KEM_768",
+            Self::MlDsa87 => "KEY_ALGORITHM_ML_DSA_87",
+            Self::MlKem1024 => "KEY_ALGORITHM_ML_KEM_1024",
+            Self::Ed25519MlDsa87 => "KEY_ALGORITHM_ED25519_ML_DSA_87",
+            Self::X25519MlKem1024 => "KEY_ALGORITHM_X25519_ML_KEM_1024",
+            Self::SlhDsaSha2128s => "KEY_ALGORITHM_SLH_DSA_SHA2_128S",
+            Self::Ed25519SlhDsaSha2128s => "KEY_ALGORITHM_ED25519_SLH_DSA_SHA2_128S",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -674,6 +720,14 @@ impl KeyAlgorithm {
             "KEY_ALGORITHM_ML_KEM_768" => Some(Self::MlKem768),
             "KEY_ALGORITHM_ED25519_ML_DSA_65" => Some(Self::Ed25519MlDsa65),
             "KEY_ALGORITHM_X25519_ML_KEM_768" => Some(Self::X25519MlKem768),
+            "KEY_ALGORITHM_ML_DSA_87" => Some(Self::MlDsa87),
+            "KEY_ALGORITHM_ML_KEM_1024" => Some(Self::MlKem1024),
+            "KEY_ALGORITHM_ED25519_ML_DSA_87" => Some(Self::Ed25519MlDsa87),
+            "KEY_ALGORITHM_X25519_ML_KEM_1024" => Some(Self::X25519MlKem1024),
+            "KEY_ALGORITHM_SLH_DSA_SHA2_128S" => Some(Self::SlhDsaSha2128s),
+            "KEY_ALGORITHM_ED25519_SLH_DSA_SHA2_128S" => {
+                Some(Self::Ed25519SlhDsaSha2128s)
+            }
             _ => None,
         }
     }
@@ -686,6 +740,9 @@ pub enum KeyWrapScheme {
     X25519HkdfSha256 = 1,
     MlKem768 = 2,
     X25519MlKem768 = 3,
+    /// CNSA 2.0 (NIST category 5) key wrapping.
+    MlKem1024 = 4,
+    X25519MlKem1024 = 5,
 }
 impl KeyWrapScheme {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -698,6 +755,8 @@ impl KeyWrapScheme {
             Self::X25519HkdfSha256 => "KEY_WRAP_SCHEME_X25519_HKDF_SHA256",
             Self::MlKem768 => "KEY_WRAP_SCHEME_ML_KEM_768",
             Self::X25519MlKem768 => "KEY_WRAP_SCHEME_X25519_ML_KEM_768",
+            Self::MlKem1024 => "KEY_WRAP_SCHEME_ML_KEM_1024",
+            Self::X25519MlKem1024 => "KEY_WRAP_SCHEME_X25519_ML_KEM_1024",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -707,6 +766,8 @@ impl KeyWrapScheme {
             "KEY_WRAP_SCHEME_X25519_HKDF_SHA256" => Some(Self::X25519HkdfSha256),
             "KEY_WRAP_SCHEME_ML_KEM_768" => Some(Self::MlKem768),
             "KEY_WRAP_SCHEME_X25519_ML_KEM_768" => Some(Self::X25519MlKem768),
+            "KEY_WRAP_SCHEME_ML_KEM_1024" => Some(Self::MlKem1024),
+            "KEY_WRAP_SCHEME_X25519_ML_KEM_1024" => Some(Self::X25519MlKem1024),
             _ => None,
         }
     }

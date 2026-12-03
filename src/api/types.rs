@@ -58,10 +58,11 @@ pub struct VesReceiptResponse {
     pub signature_alg: String,
     pub sequencer_signature: String,
     pub sequencer_key_version: u32,
-    /// PQC receipt signature scheme (0 = legacy, 1 = Ed25519, 2 = ML-DSA-65, 3 = hybrid).
+    /// PQC receipt signature scheme (0 = legacy, 1 = Ed25519, 2 = ML-DSA-65,
+    /// 3 = Ed25519+ML-DSA-65, 4 = ML-DSA-87, 5 = Ed25519+ML-DSA-87).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub receipt_signature_scheme: Option<i32>,
-    /// PQC receipt signature bundle (hex-encoded Ed25519 + ML-DSA-65 material).
+    /// PQC receipt signature bundle. ML-DSA-87 material is in `pq_signature`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub receipt_signature_bundle: Option<serde_json::Value>,
 }
@@ -194,6 +195,10 @@ pub struct RegisterAgentKeyRequest {
     pub valid_from: Option<String>,
     /// ISO timestamp.
     pub valid_to: Option<String>,
+    /// Key type (VES-PQC-1): 1 = signing, 2 = encryption. Absent = signing.
+    /// Only signing keys are registered; anything else is refused.
+    #[serde(default)]
+    pub key_type: Option<i32>,
     /// Key algorithm identifier (VES-PQC-1). 0 or absent = legacy Ed25519.
     pub key_algorithm: Option<i32>,
     /// PQC public key bundle with hex-encoded key fields.
@@ -214,6 +219,14 @@ pub struct PublicKeyBundleRequest {
     pub x25519_public_key: Option<String>,
     /// Hex-encoded ML-KEM-768 public key.
     pub ml_kem_768_public_key: Option<String>,
+    /// Hex-encoded post-quantum signing key for algorithms above ML-DSA-65
+    /// (ML-DSA-87, 2592 bytes).
+    #[serde(alias = "mlDsa87PublicKey")]
+    pub pq_signing_public_key: Option<String>,
+    /// Hex-encoded post-quantum encryption key for algorithms above ML-KEM-768
+    /// (ML-KEM-1024, 1568 bytes).
+    #[serde(alias = "mlKem1024PublicKey")]
+    pub pq_encryption_public_key: Option<String>,
 }
 
 /// Hex-encoded proof-of-possession bundle for PQC key registration.
@@ -224,6 +237,9 @@ pub struct ProofOfPossessionBundleRequest {
     pub ed25519_pop: Option<String>,
     /// Hex-encoded ML-DSA-65 proof-of-possession signature.
     pub ml_dsa_65_pop: Option<String>,
+    /// Hex-encoded proof of possession made with `pqSigningPublicKey`
+    /// (ML-DSA-87).
+    pub pq_pop: Option<String>,
 }
 
 // ============================================================================

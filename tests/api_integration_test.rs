@@ -1573,6 +1573,72 @@ async fn test_register_agent_key_success() {
     assert_eq!(status, StatusCode::OK, "body: {:?}", body);
 }
 
+#[tokio::test]
+async fn test_register_agent_key_refuses_encryption_keys() {
+    let Some(pool) = connect_db().await else {
+        eprintln!("DATABASE_URL not set; skipping");
+        return;
+    };
+
+    stateset_sequencer::migrations::run_postgres(&pool)
+        .await
+        .unwrap();
+
+    let state = create_test_state(pool).await;
+    let app = create_test_router(state, false);
+
+    // A 32-byte X25519 key has the same shape as an Ed25519 key. It must not
+    // be stored as a signing key, whether the client says so by key type or
+    // by algorithm (2 = X25519, 8 = ML-KEM-1024).
+    for extra in [
+        json!({ "keyType": 2 }),
+        json!({ "keyAlgorithm": 2 }),
+        json!({ "keyType": 2, "keyAlgorithm": 8 }),
+    ] {
+        let mut request_body = json!({
+            "tenantId": Uuid::new_v4(),
+            "agentId": Uuid::new_v4(),
+            "keyId": 1,
+            "publicKey": hex::encode([1u8; 32]),
+        });
+        request_body
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+
+        let (status, body) = send_request(
+            &app,
+            Method::POST,
+            "/api/v1/agents/keys",
+            Some(request_body),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{extra}: {body:?}");
+        assert!(
+            body.to_string().contains("only signing keys are supported"),
+            "{extra}: {body:?}"
+        );
+    }
+
+    // A signing key that names its type is still accepted.
+    let (status, body) = send_request(
+        &app,
+        Method::POST,
+        "/api/v1/agents/keys",
+        Some(json!({
+            "tenantId": Uuid::new_v4(),
+            "agentId": Uuid::new_v4(),
+            "keyId": 1,
+            "keyType": 1,
+            "publicKey": hex::encode([1u8; 32]),
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {body:?}");
+}
+
 // ============================================================================
 // Error Handling Tests
 // ============================================================================

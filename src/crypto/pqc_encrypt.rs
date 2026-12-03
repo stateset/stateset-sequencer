@@ -1,7 +1,8 @@
 //! Post-quantum payload encryption helpers for VES-PQC-1.
 //!
-//! Extends the classical HPKE-based encryption with hybrid (X25519 + ML-KEM-768)
-//! and PQC-strict (ML-KEM-768 only) recipient key wrapping.
+//! Extends the classical HPKE-based encryption with hybrid (X25519 + ML-KEM)
+//! and PQC-strict (ML-KEM only) recipient key wrapping, at ML-KEM-768 and at
+//! ML-KEM-1024, the parameter set CNSA 2.0 requires.
 //!
 //! The sequencer does NOT encrypt payloads — agents encrypt before submission.
 //! This module provides:
@@ -23,6 +24,10 @@ pub enum KeyWrapScheme {
     MlKem768 = 2,
     /// Hybrid X25519 + ML-KEM-768.
     X25519MlKem768 = 3,
+    /// ML-KEM-1024 only (CNSA 2.0).
+    MlKem1024 = 4,
+    /// Hybrid X25519 + ML-KEM-1024 (CNSA 2.0 transition).
+    X25519MlKem1024 = 5,
 }
 
 impl KeyWrapScheme {
@@ -32,20 +37,39 @@ impl KeyWrapScheme {
             1 => Self::X25519HkdfSha256,
             2 => Self::MlKem768,
             3 => Self::X25519MlKem768,
+            4 => Self::MlKem1024,
+            5 => Self::X25519MlKem1024,
             _ => Self::Unspecified,
         }
     }
 
     /// Whether this scheme uses post-quantum key encapsulation.
     pub fn is_pqc(&self) -> bool {
-        matches!(self, Self::MlKem768 | Self::X25519MlKem768)
+        matches!(
+            self,
+            Self::MlKem768 | Self::X25519MlKem768 | Self::MlKem1024 | Self::X25519MlKem1024
+        )
+    }
+
+    /// Whether this scheme has no classical component.
+    pub fn is_strict_pqc(&self) -> bool {
+        matches!(self, Self::MlKem768 | Self::MlKem1024)
+    }
+
+    /// Whether this scheme is ML-KEM-1024 alone, the only key establishment
+    /// CNSA 2.0 approves. The X25519 hybrid does not qualify.
+    pub fn is_cnsa2(&self) -> bool {
+        matches!(self, Self::MlKem1024)
     }
 
     /// Whether this scheme uses classical X25519 ECDH.
     pub fn is_classical(&self) -> bool {
         matches!(
             self,
-            Self::Unspecified | Self::X25519HkdfSha256 | Self::X25519MlKem768
+            Self::Unspecified
+                | Self::X25519HkdfSha256
+                | Self::X25519MlKem768
+                | Self::X25519MlKem1024
         )
     }
 }
@@ -134,6 +158,13 @@ pub fn detect_wrap_scheme(payload: &serde_json::Value) -> KeyWrapScheme {
             .and_then(serde_json::Value::as_str)
             .map(|value| value.to_ascii_lowercase());
 
+        // The KEM name decides the parameter set; the mode only says whether
+        // a classical share is present, so it is consulted second.
+        match kem.as_deref() {
+            Some("mlkem1024") => return KeyWrapScheme::MlKem1024,
+            Some("x25519+mlkem1024") => return KeyWrapScheme::X25519MlKem1024,
+            _ => {}
+        }
         if matches!(mode.as_deref(), Some("pqc-base")) || matches!(kem.as_deref(), Some("mlkem768"))
         {
             return KeyWrapScheme::MlKem768;
@@ -170,18 +201,43 @@ pub fn validate_wrap_scheme_for_profile(
     let scheme = detect_wrap_scheme(payload);
 
     match profile {
-        "pqc-strict" => {
-            if scheme != KeyWrapScheme::MlKem768 {
+        "cnsa-2.0" => {
+            if !scheme.is_cnsa2() {
                 return Err(EncryptionError::EncryptionFailed(
-                    "pqc-strict profile requires ML-KEM-768-only key wrapping".to_string(),
+                    "cnsa-2.0 profile requires ML-KEM-1024 key wrapping with no classical share"
+                        .to_string(),
+                ));
+            }
+            // CNSA 2.0 requires SHA-384 or SHA-512; a SHA-256 key derivation
+            // around ML-KEM-1024 does not qualify.
+            let kdf = payload
+                .get("hpke")
+                .and_then(|hpke| hpke.get("kdf"))
+                .or_else(|| {
+                    payload
+                        .get("key_wrap_params")
+                        .or(payload.get("keyWrapParams"))
+                        .and_then(|params| params.get("kdf"))
+                })
+                .and_then(serde_json::Value::as_str);
+            if !matches!(kdf, Some("HKDF-SHA384" | "HKDF-SHA512")) {
+                return Err(EncryptionError::EncryptionFailed(
+                    "cnsa-2.0 profile requires HKDF-SHA384 or HKDF-SHA512 key derivation"
+                        .to_string(),
+                ));
+            }
+        }
+        "pqc-strict" => {
+            if !scheme.is_strict_pqc() {
+                return Err(EncryptionError::EncryptionFailed(
+                    "pqc-strict profile requires ML-KEM-only key wrapping".to_string(),
                 ));
             }
         }
         "hybrid" => {
             if !scheme.is_pqc() {
                 return Err(EncryptionError::EncryptionFailed(
-                    "hybrid profile requires X25519+ML-KEM-768 or ML-KEM-768 key wrapping"
-                        .to_string(),
+                    "hybrid profile requires ML-KEM or X25519+ML-KEM key wrapping".to_string(),
                 ));
             }
         }
@@ -284,6 +340,69 @@ mod tests {
     fn validate_strict_accepts_strict_wraps() {
         let payload = json!({"key_wrap_params": {"scheme": 2}});
         assert!(validate_wrap_scheme_for_profile(&payload, "pqc-strict").is_ok());
+    }
+
+    #[test]
+    fn detect_level5_from_scheme_ids_and_kem_names() {
+        assert_eq!(
+            detect_wrap_scheme(&json!({"key_wrap_params": {"scheme": 4}})),
+            KeyWrapScheme::MlKem1024
+        );
+        assert_eq!(
+            detect_wrap_scheme(&json!({"key_wrap_params": {"scheme": 5}})),
+            KeyWrapScheme::X25519MlKem1024
+        );
+        // The client's Level 5 envelopes reuse a non-"base" mode name; the KEM
+        // name must still select ML-KEM-1024 rather than ML-KEM-768.
+        assert_eq!(
+            detect_wrap_scheme(&json!({"hpke": {"mode": "pqc-cnsa2", "kem": "mlkem1024"}})),
+            KeyWrapScheme::MlKem1024
+        );
+        assert_eq!(
+            detect_wrap_scheme(
+                &json!({"hpke": {"mode": "hybrid-cnsa2", "kem": "x25519+mlkem1024"}})
+            ),
+            KeyWrapScheme::X25519MlKem1024
+        );
+    }
+
+    #[test]
+    fn validate_cnsa2_requires_mlkem1024_and_sha384() {
+        let ok = json!({"hpke": {"mode": "pqc-cnsa2", "kem": "mlkem1024", "kdf": "HKDF-SHA384"}});
+        assert_eq!(
+            validate_wrap_scheme_for_profile(&ok, "cnsa-2.0").unwrap(),
+            KeyWrapScheme::MlKem1024
+        );
+        let hybrid = json!({
+            "hpke": {"mode": "hybrid-cnsa2", "kem": "x25519+mlkem1024", "kdf": "HKDF-SHA384"}
+        });
+        // X25519 is not a CNSA curve, so the hybrid wrap is refused.
+        assert!(validate_wrap_scheme_for_profile(&hybrid, "cnsa-2.0").is_err());
+
+        // ML-KEM-768 is not a CNSA 2.0 parameter set.
+        let level3 = json!({"hpke": {"mode": "pqc-base", "kem": "mlkem768", "kdf": "HKDF-SHA384"}});
+        assert!(validate_wrap_scheme_for_profile(&level3, "cnsa-2.0").is_err());
+        // ML-KEM-1024 wrapped under SHA-256 is not CNSA 2.0 either.
+        let sha256 =
+            json!({"hpke": {"mode": "pqc-agile", "kem": "mlkem1024", "kdf": "HKDF-SHA256"}});
+        assert!(validate_wrap_scheme_for_profile(&sha256, "cnsa-2.0").is_err());
+        // Legacy X25519 wraps are refused.
+        let legacy = json!({"recipients": [{"recipient_kid": 1, "enc_b64u": "a", "ct_b64u": "b"}]});
+        assert!(validate_wrap_scheme_for_profile(&legacy, "cnsa-2.0").is_err());
+    }
+
+    #[test]
+    fn validate_strict_accepts_mlkem1024_and_rejects_hybrid1024() {
+        assert!(validate_wrap_scheme_for_profile(
+            &json!({"key_wrap_params": {"scheme": 4}}),
+            "pqc-strict"
+        )
+        .is_ok());
+        assert!(validate_wrap_scheme_for_profile(
+            &json!({"key_wrap_params": {"scheme": 5}}),
+            "pqc-strict"
+        )
+        .is_err());
     }
 
     #[test]

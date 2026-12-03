@@ -49,7 +49,8 @@ pub(crate) fn build_grpc_router(
         state.ves_commitment_reader.clone(),
         state.cache_manager.clone(),
     );
-    let key_management_service = KeyManagementServiceV2::new(state.agent_key_registry.clone());
+    let key_management_service = KeyManagementServiceV2::new(state.agent_key_registry.clone())
+        .with_security_profile(state.ves_sequencer.security_profile());
 
     // Create auth interceptor for gRPC (with shared rate limiter)
     let grpc_auth_interceptor = GrpcAuthInterceptor::new(

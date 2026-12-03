@@ -1,6 +1,6 @@
 [package]
 name = "stateset-sequencer"
-version = "0.10.1"
+version = "0.11.0"
 edition = "2021"
 rust-version = "1.90"
 authors = ["StateSet Core Infrastructure"]
@@ -36,7 +36,7 @@ stark = [
     "dep:ves-stark-prover",
 ]
 
-# Post-quantum cryptography (ML-DSA-65, ML-KEM-768).
+# Post-quantum cryptography: FIPS 204 ML-DSA-65 / ML-DSA-87 (CNSA 2.0) signatures.
 pqc = ["dep:ml-kem", "dep:ml-dsa", "dep:zeroize", "dep:subtle", "dep:hkdf"]
 
 # Gates test-only modules that need a live database or external service.
@@ -74,8 +74,8 @@ rs_merkle = "1"
 ed25519-dalek = { version = "2", features = ["rand_core", "serde"] }
 hpke = "0.12"
 x25519-dalek = { version = "2", features = ["static_secrets"] }
-ml-dsa = { version = "0.1.0-rc.8", features = ["zeroize"], optional = true }
-ml-kem = { version = "0.3.0-rc.1", features = ["zeroize"], optional = true }
+ml-dsa = { version = "0.1.1", features = ["zeroize"], optional = true }
+ml-kem = { version = "0.3.2", features = ["zeroize"], optional = true }
 zeroize = { version = "1", features = ["derive"], optional = true }
 subtle = { version = "2", optional = true }
 hkdf = { version = "0.12", optional = true }
@@ -83,6 +83,9 @@ hkdf = { version = "0.12", optional = true }
 # Authentication
 jsonwebtoken = { version = "10", features = ["rust_crypto"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# Outbound TLS key exchange. `aws_lc_rs` supplies the ML-KEM groups that the
+# ring provider lacks; see `infra::tls` for the group order.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12", "logging"] }
 rand = "0.8"
 base64 = "0.22"
 

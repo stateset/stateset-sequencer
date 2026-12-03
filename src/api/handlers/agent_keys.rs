@@ -44,6 +44,24 @@ pub async fn register_agent_key(
 
     // Parse key algorithm (VES-PQC-1)
     let key_algorithm = KeyAlgorithm::from_i32(request.key_algorithm.unwrap_or(0));
+
+    // This registry holds signing keys only, as the gRPC service already
+    // enforces. Without this check a 32-byte X25519 key would be stored as an
+    // Ed25519 signing key, and an ML-KEM key would be refused for its length.
+    const KEY_TYPE_SIGNING: i32 = 1;
+    let is_signing_algorithm = key_algorithm == KeyAlgorithm::Unspecified
+        || key_algorithm.has_ed25519()
+        || key_algorithm.has_ml_dsa();
+    if request
+        .key_type
+        .is_some_and(|key_type| key_type != KEY_TYPE_SIGNING)
+        || (key_algorithm != KeyAlgorithm::Unsupported && !is_signing_algorithm)
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "only signing keys are supported".to_string(),
+        ));
+    }
     let security_profile = state.ves_sequencer.security_profile();
     validate_key_algorithm_for_profile(key_algorithm, security_profile).map_err(|_| {
         (
@@ -63,7 +81,7 @@ pub async fn register_agent_key(
         pk.copy_from_slice(&public_key_bytes);
         pk
     } else if key_algorithm.has_ml_dsa() && !key_algorithm.has_ed25519() {
-        // PQC-strict (ML-DSA-65 only): legacy Ed25519 field may be empty
+        // PQC-only signing key (ML-DSA-65 or ML-DSA-87): legacy Ed25519 field may be empty
         [0u8; 32]
     } else {
         return Err((
@@ -103,11 +121,23 @@ pub async fn register_agent_key(
         } else {
             None
         };
+        let pq_signing_pk = if let Some(ref hex) = bundle_req.pq_signing_public_key {
+            Some(decode_hex(hex, "pq_signing_public_key")?)
+        } else {
+            None
+        };
+        let pq_encryption_pk = if let Some(ref hex) = bundle_req.pq_encryption_public_key {
+            Some(decode_hex(hex, "pq_encryption_public_key")?)
+        } else {
+            None
+        };
         Some(PublicKeyBundle {
             ed25519_public_key: ed25519_pk,
             ml_dsa_65_public_key: ml_dsa_pk,
             x25519_public_key: x25519_pk,
             ml_kem_768_public_key: ml_kem_pk,
+            pq_signing_public_key: pq_signing_pk,
+            pq_encryption_public_key: pq_encryption_pk,
         })
     } else {
         None
@@ -132,21 +162,24 @@ pub async fn register_agent_key(
         } else {
             None
         };
+        let pq_pop = if let Some(ref hex) = pop_req.pq_pop {
+            Some(decode_hex(hex, "pq_pop")?)
+        } else {
+            None
+        };
         Some(ParsedSignatureBundle {
             ed25519_signature: ed_pop,
             ml_dsa_65_signature: ml_dsa_pop,
+            pq_signature: pq_pop,
         })
     } else {
         None
     };
 
     // SECURITY: PoP is MANDATORY for hybrid and strict key algorithms.
-    // Without PoP, an attacker could register a key with arbitrary ML-DSA-65
+    // Without PoP, an attacker could register a key with arbitrary ML-DSA
     // material without proving possession of the private key.
-    let pop_required = matches!(
-        key_algorithm,
-        KeyAlgorithm::Ed25519MlDsa65 | KeyAlgorithm::MlDsa65
-    );
+    let pop_required = key_algorithm.requires_proof_of_possession();
     if pop_required && pop_bundle.is_none() {
         return Err((
             StatusCode::BAD_REQUEST,

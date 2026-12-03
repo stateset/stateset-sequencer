@@ -240,6 +240,13 @@ pub mod signature64_hex_0x {
         D: Deserializer<'de>,
     {
         let s = String::deserialize(deserializer)?;
+        // A post-quantum-only event has no Ed25519 signature: the ML-DSA
+        // signature travels in the signature bundle. An empty value decodes
+        // to the all-zero placeholder the gRPC path uses, which no Ed25519
+        // key verifies, so schemes that need this field still fail closed.
+        if s.is_empty() || s == "0x" {
+            return Ok([0u8; 64]);
+        }
         if super::strict_ves_format_enabled() {
             super::validate_hex_0x_strict(&s, 64, "signature").map_err(serde::de::Error::custom)?;
         }
@@ -991,6 +998,29 @@ mod tests {
 
         let parsed: TestStruct = serde_json::from_str(&json).unwrap();
         assert_eq!(original, parsed);
+    }
+
+    #[test]
+    fn signature64_hex_0x_reads_an_empty_value_as_the_zero_placeholder() {
+        #[derive(Debug, Serialize, Deserialize)]
+        struct Wrapper {
+            #[serde(with = "signature64_hex_0x")]
+            sig: Signature64,
+        }
+
+        for empty in ["", "0x"] {
+            let parsed: Wrapper = serde_json::from_str(&format!(r#"{{"sig":"{empty}"}}"#)).unwrap();
+            assert_eq!(parsed.sig, [0u8; 64]);
+        }
+        // Anything else must still be exactly 64 bytes.
+        assert!(serde_json::from_str::<Wrapper>(r#"{"sig":"0x00"}"#).is_err());
+
+        // The placeholder is not a signature any Ed25519 key accepts.
+        use ed25519_dalek::{Signature, SigningKey, Verifier};
+        let key = SigningKey::from_bytes(&[7u8; 32]).verifying_key();
+        assert!(key
+            .verify(&[0x42; 32], &Signature::from_bytes(&[0u8; 64]))
+            .is_err());
     }
 
     #[test]

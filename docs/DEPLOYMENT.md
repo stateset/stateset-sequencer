@@ -646,6 +646,8 @@ Example log format:
 | `MAX_EVENTS_PER_BATCH` | `1000` | Max events per ingest batch |
 | `MAX_EVENT_PAYLOAD_SIZE` | `1048576` | Max per-event payload size (bytes) |
 | `VES_SEQUENCER_SIGNING_KEY` | (none) | 32-byte Ed25519 secret key for VES receipt signing (hex or base64) |
+| `VES_SEQUENCER_SECURITY_PROFILE` | `legacy` | `legacy`, `hybrid`, `pqc-strict` or `cnsa-2.0`; see [POST_QUANTUM.md](POST_QUANTUM.md) |
+| `VES_SEQUENCER_ML_DSA_SEED` | (none) | 32-byte ML-DSA seed (hex) for receipt signing; required unless the profile is `legacy` |
 
 ### Anchoring (Optional)
 

@@ -343,6 +343,7 @@ impl VesEventEnvelope {
                     // Compute AAD (needs payload_plain_hash from signed envelope)
                     let created_at_str = self.created_at_rfc3339();
                     let aad_params = PayloadAadParams {
+                        ves_version: self.ves_version,
                         tenant_id: &self.tenant_id.0,
                         store_id: &self.store_id.0,
                         event_id: &self.event_id,
