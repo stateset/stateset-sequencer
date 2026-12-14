@@ -16,7 +16,7 @@ The **StateSet Sequencer** implements the Verifiable Event Sync (VES) v1.0 proto
 ## Prerequisites
 
 - **Docker & Docker Compose** (recommended) or
-- **Rust 1.70+** and **PostgreSQL 14+** (for local development)
+- **Rust 1.90+** and **PostgreSQL 14+** (for local development)
 - **Node.js 18+** (for CLI tools)
 
 ## Quick Start with Docker
@@ -28,7 +28,7 @@ The fastest way to get running:
 cd stateset-sequencer
 
 # Start the sequencer and PostgreSQL
-docker-compose up -d
+docker compose up -d --wait
 
 # Verify it's running
 curl http://localhost:8080/health
@@ -39,7 +39,8 @@ curl http://localhost:8080/ready
 # Response: {"status":"ready"}
 
 # Example authenticated call (bootstrap admin key from docker-compose.yml)
-curl -H "Authorization: ApiKey dev_admin_key" "http://localhost:8080/api/v1/head?tenant_id=<uuid>&store_id=<uuid>"
+curl -fsS -H "Authorization: ApiKey ss_dev_admin_key" \
+  "http://localhost:8080/api/v1/ves/head?tenant_id=00000000-0000-0000-0000-000000000001&store_id=00000000-0000-0000-0000-000000000002"
 ```
 
 This starts:
@@ -48,7 +49,9 @@ This starts:
 
 ## Local Development Setup
 
-For development without Docker:
+For development without Docker, use a fresh local database. Keep the same
+encryption key between restarts. The [README](README.md#run-the-postgresql-server)
+also covers using a generated admin key.
 
 ```bash
 # Build the sequencer
@@ -56,6 +59,7 @@ cargo build
 
 # Set up PostgreSQL and run migrations (optional; the server also runs migrations on startup)
 export DATABASE_URL="postgres://postgres:postgres@localhost:5432/stateset_sequencer"
+export HOST=127.0.0.1 ALLOW_INSECURE_LOCAL_DB=true
 cargo run --bin stateset-sequencer-admin -- migrate
 
 # Optional: backfill VES commitment-chain state roots (only needed if you created VES commitments on older versions)
@@ -63,19 +67,19 @@ cargo run --bin stateset-sequencer-admin -- backfill-ves-state-roots --dry-run
 cargo run --bin stateset-sequencer-admin -- backfill-ves-state-roots
 
 # Auth (pick one)
-export BOOTSTRAP_ADMIN_API_KEY="dev_admin_key"   # recommended for local dev
+export BOOTSTRAP_ADMIN_API_KEY="ss_dev_admin_key"   # recommended for local dev
 # export AUTH_MODE="disabled"                    # disables auth middleware entirely
 # export ALLOW_AUTH_DISABLED="true"              # required when AUTH_MODE=disabled
 
 # Payload encryption-at-rest (legacy `events` table)
 export PAYLOAD_ENCRYPTION_MODE="required"        # disabled|optional|required
-export PAYLOAD_ENCRYPTION_KEYS="0x...,0x..."     # keyring (current first), 32-byte keys (hex or base64)
-# or: export PAYLOAD_ENCRYPTION_KEY="0x..."      # single key (32 bytes, hex or base64)
+# export PAYLOAD_ENCRYPTION_KEYS="0x...,0x..."     # keyring (current first), 32-byte keys (hex or base64)
+export PAYLOAD_ENCRYPTION_KEY="0x$(openssl rand -hex 32)"      # single key (32 bytes, hex or base64)
 # optional per-tenant overrides:
 # export PAYLOAD_ENCRYPTION_KEYS_BY_TENANT='{"<tenant-uuid>":["0x...","0x..."]}'
 
 # Start the sequencer
-cargo run
+cargo run --locked --bin stateset-sequencer
 ```
 
 If you encounter `Invalid cross-device link (os error 18)` during local builds, use:
@@ -99,7 +103,7 @@ Configure via environment variables:
 | `RUST_LOG` | `info` | Log level (debug, info, warn, error) |
 | `AUTH_MODE` | `required` | `required` (default) or `disabled` |
 | `ALLOW_AUTH_DISABLED` | `false` | Set to `true` to run with `AUTH_MODE=disabled` |
-| `BOOTSTRAP_ADMIN_API_KEY` | (unset) | Admin API key for bootstrap / local dev |
+| `BOOTSTRAP_ADMIN_API_KEY` | (unset) | Initial admin API key with the `ss_` prefix |
 | `JWT_SECRET` | (unset) | HMAC secret for JWT validation (enables `Bearer` auth) |
 | `JWT_ISSUER` | `stateset-sequencer` | Expected JWT issuer |
 | `JWT_AUDIENCE` | `stateset-api` | Expected JWT audience |
@@ -164,7 +168,7 @@ Before an agent can submit events, register its Ed25519 public key:
 
 ```bash
 curl -X POST http://localhost:8080/api/v1/agents/keys \
-  -H "Authorization: ApiKey dev_admin_key" \
+  -H "Authorization: ApiKey ss_dev_admin_key" \
   -H "Content-Type: application/json" \
   -d '{
     "tenantId": "00000000-0000-0000-0000-000000000001",
@@ -181,7 +185,7 @@ Submit events with Ed25519 signatures:
 
 ```bash
 curl -X POST http://localhost:8080/api/v1/ves/events/ingest \
-  -H "Authorization: ApiKey dev_admin_key" \
+  -H "Authorization: ApiKey ss_dev_admin_key" \
   -H "Content-Type: application/json" \
   -d '{
     "agentId": "00000000-0000-0000-0000-000000000002",
