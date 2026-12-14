@@ -1,0 +1,520 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StateSet Sequencer · Protocol yellow paper · 0.11.0</title>
+<style>* { box-sizing: border-box }
+:root {
+  --ink: #132b43;
+  --muted: #445b70;
+  --accent: #1255b0;
+  --wash: #eef5ff;
+  --cover: #e6f0ff;
+  --rule: #c6d5e3;
+  --mono: 'DejaVu Sans Mono', monospace;
+  --sans: 'Liberation Sans', Arial, sans-serif;
+  --serif: 'TeX Gyre Pagella', Palatino, 'Book Antiqua', Georgia, serif;
+}
+body.yellowpaper {
+  --ink: #222924;
+  --muted: #4e594f;
+  --accent: #895107;
+  --wash: #fff5d6;
+  --cover: #ffdf76;
+  --rule: #dad6c6;
+}
+body { margin: 0; color: var(--ink); background: #dce1e6; font-family: var(--sans) }
+a { color: var(--accent); text-decoration: underline; text-underline-offset: .17em }
+a:hover { text-decoration-thickness: 2px }
+a:not([href]) { color: inherit; text-decoration: none }
+.sheet {
+  width: 210mm; height: 296.6mm; background: white; margin: 24px auto;
+  padding: 13mm 16mm 12mm; display: flex; flex-direction: column;
+  box-shadow: 0 4px 15px #1c33481c; position: relative;
+}
+header, footer, .brand, .ref { display: flex; align-items: center }
+header, footer { justify-content: space-between; flex: none }
+header { border-bottom: 1px solid var(--rule); padding-bottom: 15px }
+.brand { gap: 8px; font-size: 18px; font-weight: 700; letter-spacing: -.04em }
+.brand svg { width: 27px; height: 27px }
+.brand small { font-weight: 400; margin-left: 5px; color: var(--muted); letter-spacing: 0; font-size: 14px }
+.ref, footer, .label, .contents h2, figcaption { font-family: var(--mono) }
+.ref, .label, .contents h2 { letter-spacing: .105em; text-transform: uppercase; font-size: 11.5px; font-weight: 600 }
+.ref { gap: 10px; color: var(--accent) }
+footer { padding-top: 14px; border-top: 1px solid var(--rule); font-size: 11px; color: var(--muted); margin-top: auto }
+footer a, .brand { text-decoration: none; color: inherit }
+footer b { font-size: 13px; color: var(--ink) }
+article { font: var(--size, 17px)/1.43 var(--serif); padding: 1.56em 0 .38em }
+h2, h3 { margin: 0; font-family: var(--sans); line-height: 1.12 }
+article h2 { font-size: 2.02em; font-weight: 600; letter-spacing: -.04em; margin-bottom: .62em; text-wrap: balance }
+h3 { font-size: 1.13em; margin: 1.1em 0 .46em; letter-spacing: -.018em }
+.label { font-size: .72em; display: block; margin-bottom: 1em; color: var(--accent) }
+p { margin: 0 0 .79em }
+article p, article li, .abstract { text-wrap: pretty }
+ul, ol { padding-left: 1.32em; margin: .85em 0 }
+li { margin-bottom: .54em; padding-left: .28em }
+li::marker { color: var(--accent); font: bold .95em var(--sans) }
+code { font: .79em var(--mono); overflow-wrap: anywhere }
+pre { border-left: .2em solid var(--accent); background: var(--wash); margin: .9em 0; padding: .84em 1em; line-height: 1.36 }
+pre code { display: block; line-height: 1.47; font-size: .776em; white-space: pre-wrap; overflow-wrap: anywhere }
+blockquote { background: var(--wash); border-left: 3px solid var(--accent); margin: 1em 0 0; padding: .82em 1em }
+blockquote p { margin: 0 }
+table { border-collapse: collapse; width: 100%; font: .87em/1.31 var(--sans); margin: .96em 0 1.12em }
+td, th { padding: .51em .59em; vertical-align: top; text-align: left; border-bottom: 1px solid var(--rule) }
+th { color: var(--accent); background: var(--wash); font-weight: 700; border-top: 1px solid var(--accent) }
+td:first-child { font-weight: 600; min-width: 5em }
+td code { font-size: .89em }
+figure { margin: .8em 0 1.15em }
+figure svg { width: 100%; display: block; font: 14px var(--sans); fill: var(--ink) }
+figcaption { color: var(--muted); font: .75em/1.34 var(--sans); margin-top: .35em }
+.cover { background: var(--cover); --rule: #172d413b }
+.cover .ref { color: var(--ink) }
+.hero { position: relative; margin: 48px 0 27px; display: flex; align-items: center; min-height: 220px }
+.hero svg { width: 38%; margin-left: auto }
+h1 { font: 700 73px/.97 var(--sans); letter-spacing: -.072em; margin: 0 }
+.subtitle { font: 27px/1.15 var(--serif); letter-spacing: -.023em; max-width: 585px; margin: 0 0 22px; text-wrap: balance }
+.abstract { font: 17.6px/1.43 var(--serif); max-width: 640px; margin-right: 0 }
+.contents { margin-top: auto; margin-bottom: 24px; border-top: 1px solid var(--rule); padding-top: 18px }
+.contents h2 { margin-bottom: 14px }
+.links { columns: 2; column-gap: 24px }
+.links a { break-inside: avoid; display: flex; gap: 10px; color: var(--ink); text-decoration: none; padding: 5px 0; font-size: 14px; line-height: 1.22 }
+.links a span { color: var(--accent); font: 12px var(--mono); flex: none }
+.links a:hover { text-decoration: underline }
+.cover footer { margin-top: 0 }
+.adjacent { font: 12px/1.4 var(--sans); color: var(--muted); margin: 6px 0 10px }
+@page { size: A4; margin: 0 }
+@media screen and (min-width: 806px) {
+  .sheet { min-height: 296.6mm; height: auto }
+}
+@media print {
+  html, body { print-color-adjust: exact; -webkit-print-color-adjust: exact; background: white }
+  .sheet { margin: 0; break-after: page; box-shadow: none }
+  .sheet:last-child { break-after: auto }
+}
+@media screen and (max-width: 805px) {
+  .sheet { width: 100%; height: auto; min-height: 0; margin: 0 0 10px; padding: 24px 5vw }
+  header { gap: 14px }
+  .brand small { display: none }
+  .ref { font-size: 10px; text-align: right }
+  .hero { margin: 24px 0; min-height: 110px }
+  .hero h1 { font-size: 10vw }
+  .subtitle { font-size: 25px }
+  .abstract, article { font-size: 16px }
+  article h2 { font-size: 1.65em }
+  footer { margin-top: 20px; gap: 10px; font-size: 10px }
+  .links { columns: 1 }
+  .contents { margin-top: 20px }
+  table { font-size: max(12px, .83em); display: block; overflow-x: auto }
+  th,td { padding: .45em .38em }
+  pre { overflow-x: auto }
+  pre code { white-space: pre; overflow-wrap: normal }
+  .cover footer { flex-wrap: wrap }
+}
+</style></head><body class="yellowpaper"><main><section class="sheet cover" id="cover"><header><a href="#cover" class="brand"><svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor">
+<path d="M1 9 16 1 31 9 16 17Z M1 16 5 14 16 20 27 14 31 16 16 24Z M1 23 5 21 16 27 27 21 31 23 16 31Z"></path>
+</svg> StateSet <small>Sequencer</small></a>
+    <div class="ref">Protocol yellow paper</div></header>
+    <div class="hero"><h1>StateSet <br>Sequencer</h1><svg viewBox="0 0 245 238" aria-hidden="true" fill="none" stroke="var(--ink)"><path opacity=".12" d="M10 12h225M14 6v225"></path><path opacity=".12" d="M10 31h225M33 6v225"></path><path opacity=".12" d="M10 50h225M52 6v225"></path><path opacity=".12" d="M10 69h225M71 6v225"></path><path opacity=".12" d="M10 88h225M90 6v225"></path><path opacity=".12" d="M10 107h225M109 6v225"></path><path opacity=".12" d="M10 126h225M128 6v225"></path><path opacity=".12" d="M10 145h225M147 6v225"></path><path opacity=".12" d="M10 164h225M166 6v225"></path><path opacity=".12" d="M10 183h225M185 6v225"></path><path opacity=".12" d="M10 202h225M204 6v225"></path><path opacity=".12" d="M10 221h225M223 6v225"></path><path stroke-width="1.6" d="M120 21L65 85"></path><path stroke-width="1.6" d="M120 21L175 85"></path><path stroke-width="1.6" d="M65 85L32 144"></path><path stroke-width="1.6" d="M65 85L98 144"></path><path stroke-width="1.6" d="M175 85L142 144"></path><path stroke-width="1.6" d="M175 85L208 144"></path><path stroke-width="1.6" d="M32 144L18 208"></path><path stroke-width="1.6" d="M32 144L47 208"></path><path stroke-width="1.6" d="M98 144L76 208"></path><path stroke-width="1.6" d="M98 144L105 208"></path><path stroke-width="1.6" d="M142 144L134 208"></path><path stroke-width="1.6" d="M142 144L163 208"></path><path stroke-width="1.6" d="M208 144L192 208"></path><path stroke-width="1.6" d="M208 144L221 208"></path><circle cx="120" cy="21" r="13" stroke-width=".7"></circle><circle fill="var(--ink)" cx="120" cy="21" r="7" stroke-width="2"></circle><circle fill="var(--ink)" cx="65" cy="85" r="7" stroke-width="2"></circle><circle fill="var(--ink)" cx="175" cy="85" r="7" stroke-width="2"></circle><circle fill="var(--cover)" cx="32" cy="144" r="7" stroke-width="2"></circle><circle fill="var(--cover)" cx="98" cy="144" r="7" stroke-width="2"></circle><circle fill="var(--cover)" cx="142" cy="144" r="7" stroke-width="2"></circle><circle fill="var(--cover)" cx="208" cy="144" r="7" stroke-width="2"></circle><circle fill="var(--cover)" cx="18" cy="208" r="7" stroke-width="2"></circle><circle fill="var(--cover)" cx="47" cy="208" r="7" stroke-width="2"></circle><circle fill="var(--cover)" cx="76" cy="208" r="7" stroke-width="2"></circle><circle fill="var(--cover)" cx="105" cy="208" r="7" stroke-width="2"></circle><circle fill="var(--cover)" cx="134" cy="208" r="7" stroke-width="2"></circle><circle fill="var(--cover)" cx="163" cy="208" r="7" stroke-width="2"></circle><circle fill="var(--cover)" cx="192" cy="208" r="7" stroke-width="2"></circle><circle fill="var(--cover)" cx="221" cy="208" r="7" stroke-width="2"></circle></svg></div>
+    <div class="subtitle">Execution, commitments and receipt verification</div><div class="abstract"><p>This document specifies the Verifiable Event Sync (VES) sequencing rules implemented at <code>3fbee4b</code>. It defines a deterministic validator transition, describes the separate PostgreSQL ingestion path and gives acceptance predicates for replication proofs, certified event receipts and stream updates. A complete synthetic block and its proofs accompany the specification.</p>
+<p>The scope ends at the Commonware consensus and cryptographic interfaces. Implementations must use compatible codecs and signature verification. The safety arguments state their assumptions and cover the application transition. They do not constitute a proof of the consensus engine or the Rust implementation.</p></div>
+    <div class="adjacent"><p>Implementation profile · Commonware 2026.11.0 · Companion <a href="whitepaper.html">technical whitepaper</a></p></div>
+    <div class="contents"><h2>Contents</h2><nav class="links"><a href="#s01"><span>01</span>Domains and notation</a><a href="#s02"><span>02</span>Signed event identity</a><a href="#s03"><span>03</span>Payload commitments</a><a href="#s04"><span>04</span>Genesis and durable admission</a><a href="#s05"><span>05</span>Deterministic block execution</a><a href="#s06"><span>06</span>The PostgreSQL ingestion boundary</a><a href="#s07"><span>07</span>Commitments at two scopes</a><a href="#s08"><span>08</span>Block and history encoding</a><a href="#s09"><span>09</span>Consensus and ordered delivery</a><a href="#s10"><span>10</span>Epochs and membership</a><a href="#s11"><span>11</span>Receipt and batch verification</a><a href="#s12"><span>12</span>Safety claims and limits</a><a href="#s13"><span>13</span>Worked block and verification vectors</a><a href="#s14"><span>14</span>Recovery and conformance</a></nav></div>
+    <footer><span>0.11.0 candidate</span><span>14 December 2026</span></footer></section><section id="s01" class="sheet"><header><a href="#cover" class="brand"><svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor">
+<path d="M1 9 16 1 31 9 16 17Z M1 16 5 14 16 20 27 14 31 16 16 24Z M1 23 5 21 16 27 27 21 31 23 16 31Z"></path>
+</svg> StateSet <small>Sequencer</small></a>
+    <div class="ref">Protocol yellow paper</div></header><article style="--size: 17px;"><span class="label">Section 01</span><h2>Domains and notation</h2><p>A <strong>stream</strong> is <code>s = (tenant_id, store_id)</code>. An <strong>entity</strong> is <code>x = (s, entity_type, entity_id)</code>. A <strong>command</strong> is <code>(s, command_id)</code> when the optional command is present. An event ID is a UUID. In the validator ledger, its replay scope spans all streams on the network.</p>
+<p>A validator block has height <em>h</em> and an ordered vector of events. Positions <em>i</em> start at zero. The ordered pair <em>(h, i)</em> identifies a decision. Accepted events also have a sequence <em>k</em> in their stream, starting at one. A consensus view may be skipped. No conversion from view number to block height is assumed.</p>
+<h3>Byte notation</h3>
+<table>
+<thead>
+<tr>
+<th>Symbol</th>
+<th>Definition</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>H(X)</code></td>
+<td>SHA-256 of the bytes X, yielding 32 raw bytes</td>
+</tr>
+<tr>
+<td><code>D("tag", X, Y)</code></td>
+<td><code>H(ASCII(tag) ‖ X ‖ Y)</code>, with no implicit separator or tag length</td>
+</tr>
+<tr>
+<td><code>‖</code>, <code>Z</code></td>
+<td>Byte concatenation and 32 zero bytes</td>
+</tr>
+<tr>
+<td><code>U8, U32, U64</code></td>
+<td>Unsigned fixed-width big-endian integers</td>
+</tr>
+<tr>
+<td><code>I64</code></td>
+<td>Signed big-endian two's-complement integer</td>
+</tr>
+<tr>
+<td><code>id(a)</code></td>
+<td>UUID as 16 bytes in network order, without textual punctuation</td>
+</tr>
+<tr>
+<td><code>B(b)</code>, <code>S(t)</code></td>
+<td><code>U32(len(b)) ‖ b</code> and <code>B(UTF8(t))</code>. Lengths count bytes.</td>
+</tr>
+<tr>
+<td><code>opt(f, a)</code></td>
+<td>Absent yields <code>00</code>. Present yields <code>01 ‖ f(a)</code>. Tags are single bytes.</td>
+</tr>
+<tr>
+<td><code>J(x)</code></td>
+<td>UTF-8 JSON using <a href="https://www.rfc-editor.org/rfc/rfc8785.html">RFC 8785</a> canonicalization</td>
+</tr>
+<tr>
+<td><code>R(x)</code></td>
+<td>Compact <code>serde_json::to_vec</code> on the pinned Rust type and build</td>
+</tr>
+</tbody>
+</table>
+<p>Hex in the paper is a display convention. Hashes consume the decoded bytes. The implementation uses JCS for JSON payload hashing and typed serialization for genesis and block events. Reordering object keys while rebuilding a typed document can change its bytes. Preserve field order, omitted optional values and map ordering.</p>
+<p>A failed precondition rejects the operation being checked. A <strong>decision</strong> is a successful transition result, including a business rejection. This distinction applies throughout.</p></article><footer><a href="#cover">Contents</a><span>0.11.0 candidate · 3fbee4b</span><b>02 / 15</b></footer></section><section id="s02" class="sheet"><header><a href="#cover" class="brand"><svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor">
+<path d="M1 9 16 1 31 9 16 17Z M1 16 5 14 16 20 27 14 31 16 16 24Z M1 23 5 21 16 27 27 21 31 23 16 31Z"></path>
+</svg> StateSet <small>Sequencer</small></a>
+    <div class="ref">Protocol yellow paper</div></header><article style="--size: 16.75px;"><span class="label">Section 02</span><h2>Signed event identity</h2><p>Let <code>t, s, e, a</code> denote the raw UUID bytes of tenant, store, event and source agent respectively. In the following formulas <code>s</code> denotes the store UUID alone. Let <code>K</code> be the agent key number, <code>v</code> the VES envelope version and <code>P, C</code> the two payload commitments.</p>
+<pre><code class="text">ids  = t ‖ s ‖ e ‖ a
+desc = S(entity_type) ‖ S(entity_id)
+       ‖ S(event_type) ‖ S(created_at)
+F(v) = D("VES_EVENTSIG_V1", U32(v), ids, U32(K), desc,
+         U32(payload_kind), P, C)
+
+E1 = F(1)
+E2 = D("VES_EVENTSIG_V2", F(2), opt(id, command_id),
+       opt(U64, base_version))
+</code></pre>
+
+<p>The inner v2 digest includes the numeric version <strong>2</strong> under the original domain. A present base version of zero has nine bytes. An absent base version has one. The agent signs the 32 digest bytes. A verifier preserves the exact RFC 3339 timestamp string. Converting it to a different offset or fractional precision changes the preimage.</p>
+<h3>Validator validity predicate</h3>
+<ol>
+<li>Require VES v2, no assigned sequence or sequencing timestamp, no signature bundle and an absent signature scheme or scheme 0 or 1. Require an Ed25519 signature that passes strict verification under the granted public key.</li>
+<li>Check nonempty entity type, entity ID and event type with upper bounds of 128, 512 and 256 UTF-8 bytes. Parse the creation time and check the payload rules in §03.</li>
+<li>Require <code>K ≤ 2³¹ − 1</code> and any present base version at most <code>2⁶³ − 1</code>. The serialized event plus array brackets must fit 524,288 bytes. The validator also rejects a serialized NUL escape.</li>
+<li>Select the unique grant by tenant, store, agent and key ID. Enforce the enabled policy, event and entity restrictions, base-version requirement and payload size limit.</li>
+</ol>
+<p>The event digest contains no network ID. Use distinct keys or nonoverlapping grants for different networks. A signed event can otherwise satisfy more than one network's policy. A signature establishes authority over the signed fields under the selected key.</p></article><footer><a href="#cover">Contents</a><span>0.11.0 candidate · 3fbee4b</span><b>03 / 15</b></footer></section><section id="s03" class="sheet"><header><a href="#cover" class="brand"><svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor">
+<path d="M1 9 16 1 31 9 16 17Z M1 16 5 14 16 20 27 14 31 16 16 24Z M1 23 5 21 16 27 27 21 31 23 16 31Z"></path>
+</svg> StateSet <small>Sequencer</small></a>
+    <div class="ref">Protocol yellow paper</div></header><article style="--size: 16.5px;"><span class="label">Section 03</span><h2>Payload commitments</h2><p>A valid envelope has one payload representation. Its kind determines which fields a validator can recompute. The legacy encryption format below is the one used by the validator envelope checks. A production implementation must also enforce the scheme and encoding checks in <code>validate_payload_encrypted</code>.</p>
+<h3>Plaintext, kind 0</h3>
+<p>Require a JSON payload, no encrypted structure and <code>C = Z</code>. Compute <code>P = D("VES_PAYLOAD_PLAIN_V1", J(payload))</code>. Reject a mismatched commitment. The integer-only example in §13 uses an ASCII subset for which the accompanying Python serialization matches JCS.</p>
+<h3>Encrypted, kind 1</h3>
+<p>Require the encrypted structure and omit the plaintext payload. For the salted VES construction, the authorized recipient checks the 16-byte salt and plaintext after decryption. Use the exact identifiers, key ID and description from §02.</p>
+<pre><code class="text">P    = D("VES_PAYLOAD_PLAIN_V1", salt, J(payload))
+AAD  = D("VES_PAYLOAD_AAD_V1", ids, U32(K), desc, P)
+r[j] = U32(recipient_kid[j]) ‖ B(enc[j]) ‖ B(ct[j])
+RH   = D("VES_RECIPIENTS_V1", r[0], ..., r[m−1])
+C    = D("VES_PAYLOAD_CIPHER_V1", U32(1), nonce, AAD,
+         B(ciphertext), tag, RH)
+</code></pre>
+
+<p>The nonce has 12 bytes and the authentication tag has 16. Use decoded binary values for the encapsulation, wrapped key material, ciphertext, nonce and tag. Strict validation requires a nonempty recipient array in increasing key-ID order with no duplicates. Hash that array in the supplied order. <code>ct[j]</code> is the recipient's wrapped material. <code>ciphertext</code> is the encrypted event payload.</p>
+<p>Validators check the encrypted structure and recompute <code>C</code> using the supplied <code>P</code>. They cannot recompute the originating plaintext without an opening. The enclosing v2 signature also binds command and version controls. These controls are absent from the AAD formula.</p>
+<p>The implementation references are <code>src/crypto/encrypt.rs</code>, <code>src/domain/ves_event.rs</code> and the envelope checks in <code>src/infra/postgres/ves_sequencer.rs</code>. See <a href="https://www.rfc-editor.org/rfc/rfc9180.html">RFC 9180</a> for HPKE and <a href="https://www.rfc-editor.org/rfc/rfc8032.html">RFC 8032</a> for Ed25519.</p></article><footer><a href="#cover">Contents</a><span>0.11.0 candidate · 3fbee4b</span><b>04 / 15</b></footer></section><section id="s04" class="sheet"><header><a href="#cover" class="brand"><svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor">
+<path d="M1 9 16 1 31 9 16 17Z M1 16 5 14 16 20 27 14 31 16 16 24Z M1 23 5 21 16 27 27 21 31 23 16 31Z"></path>
+</svg> StateSet <small>Sequencer</small></a>
+    <div class="ref">Protocol yellow paper</div></header><article style="--size: 17.25px;"><span class="label">Section 04</span><h2>Genesis and durable admission</h2><p>Let <code>G</code> be the authenticated, post-bootstrap committee document, with its public polynomial. Define network ID <code>N = D("STATESET_VES_GENESIS_V1", R(G))</code>. The Simplex namespace is the ASCII bytes of <code>STATESET_VES_SIMPLEX_V1</code> followed by <code>N</code>. Pin the trust root independently of the server supplying a proof.</p>
+<p>The roster has <code>n = 3f + 1</code> voters with <code>4 ≤ n ≤ 64</code>. The quorum is <code>q = 2f + 1</code>. Validate unique voter identities and addresses, the public material, the nonempty chain ID, grants and any rotation schedule. A fixed network uses epoch zero. A rotating network resolves its actual voting set as specified in §10.</p>
+<h3>Request digest</h3>
+<p>An admission request carries the lowercase hexadecimal network ID, expected epoch <code>j</code>, a nonzero UUID challenge <code>c</code> and an ordered array <code>A</code>. Require 1 to 256 valid events from the same tenant, store and source agent with distinct event IDs. Require <code>len(R(A)) ≤ 524288</code>. The replication service also bounds the encoded request at 524,544 bytes.</p>
+<pre><code class="text">Q = H(N ‖ U64(j) ‖ id(c) ‖ U32(len(A))
+      ‖ E2(A[0]) ‖ ... ‖ E2(A[len(A)−1]))
+</code></pre>
+
+<p>The voter checks its role for the next block, stages the request and rechecks the voting epoch after the durable write. Matching finalized or pending IDs are idempotent. An ID with a different signing digest conflicts. Count only new events against the 512-event inbox. A voter must not partially stage an over-capacity batch.</p>
+<h3>Admission proof predicate</h3>
+<p>Recompute <code>Q</code> from caller-owned inputs. Require an equal request hash and exactly <code>q</code> distinct authorized signers. Verify each Ed25519 acknowledgment using Commonware's namespace <code>STATESET_VES_DURABLE_ADMISSION_V1</code> and message <code>Q</code>. For this 33-byte namespace the framed message is byte <code>0x21</code>, the namespace bytes and then <code>Q</code>.</p>
+<p>At most <em>f</em> faulty signers imply at least <em>f + 1</em> honest acknowledgments. The proof binds the order in the request. Execution can span blocks and follow a different order.</p></article><footer><a href="#cover">Contents</a><span>0.11.0 candidate · 3fbee4b</span><b>05 / 15</b></footer></section><section id="s05" class="sheet"><header><a href="#cover" class="brand"><svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor">
+<path d="M1 9 16 1 31 9 16 17Z M1 16 5 14 16 20 27 14 31 16 16 24Z M1 23 5 21 16 27 27 21 31 23 16 31Z"></path>
+</svg> StateSet <small>Sequencer</small></a>
+    <div class="ref">Protocol yellow paper</div></header><article style="--size: 15.75px;"><span class="label">Section 05</span><h2>Deterministic block execution</h2><p>The logical ledger consists of committee history and four maps. Physical indexes and caches must preserve all lookup results. The proposer can combine submissions across streams. Replicas derive validity from the exact parent, proposed time, body and authenticated configuration.</p>
+<table>
+<thead>
+<tr>
+<th>State</th>
+<th>Meaning</th>
+<th>Initially</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>head[s] = (k, r)</code></td>
+<td>Last accepted sequence and stream root</td>
+<td><code>(0, Z)</code></td>
+</tr>
+<tr>
+<td><code>version[x]</code></td>
+<td>Accepted updates to entity x</td>
+<td>0</td>
+</tr>
+<tr>
+<td><code>seen[event_id]</code></td>
+<td>Signing digest of a decided event</td>
+<td>Absent</td>
+</tr>
+<tr>
+<td><code>used[s, command]</code></td>
+<td>Command already accepted in s</td>
+<td>False</td>
+</tr>
+</tbody>
+</table>
+<h3>Transition on a private copy of the parent</h3>
+<pre><code class="text">for event in body order
+    require valid(event) and event.id absent from seen
+    seen[event.id] ← E2(event)
+    s, x ← stream(event), entity(event)
+    v ← version[x]
+    if command present and used[s, command]
+        emit DuplicateCommand
+    else if base present and base ≠ v
+        emit VersionConflict(actual = v)
+    else
+        require head[s].k &lt; 2⁶³ − 1
+        head[s].k ← head[s].k + 1
+        version[x] ← v + 1
+        if command present, set used[s, command] ← true
+        append accepted leaf to leaves[s]
+        emit Accepted(sequence = head[s].k)
+</code></pre>
+
+<p>Each emitted outcome includes tenant, store, event ID and signing digest. Finalize all touched stream roots as in §07. Recompute the header and require equality with the proposed header. On failure discard the entire candidate transition, including any earlier inserts into <code>seen</code>.</p>
+<p><strong>Precedence is observable.</strong> A reused accepted command with a stale base yields a duplicate decision. A version conflict consumes its event ID but leaves an unused command free. An event ID seen in a previous block or earlier in this candidate invalidates the proposal. Inbox replay of an identical signed attempt is handled separately in §04.</p></article><footer><a href="#cover">Contents</a><span>0.11.0 candidate · 3fbee4b</span><b>06 / 15</b></footer></section><section id="s06" class="sheet"><header><a href="#cover" class="brand"><svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor">
+<path d="M1 9 16 1 31 9 16 17Z M1 16 5 14 16 20 27 14 31 16 16 24Z M1 23 5 21 16 27 27 21 31 23 16 31Z"></path>
+</svg> StateSet <small>Sequencer</small></a>
+    <div class="ref">Protocol yellow paper</div></header><article style="--size: 16px;"><span class="label">Section 06</span><h2>The PostgreSQL ingestion boundary</h2><p>The default API has its own transaction semantics. This section describes the VES ingestion path in <code>src/infra/postgres/ves_sequencer.rs</code>. It does not authorize a second writer to a consensus database.</p>
+<h3>Transaction algorithm</h3>
+<ol>
+<li>Scope the submission to the stream and check event identities. For an existing stored event, compare the signed contents. Return the existing receipt on an exact replay when available. Reject conflicting contents or a missing receipt.</li>
+<li>Validate new candidates against the configured envelope rules, registry keys and applicable agent policies. A deployment requiring signed execution controls restricts submissions to v2. A v1 event signature does not authenticate an optional command ID or base version.</li>
+<li>Filter repeated command IDs within the request. Acquire unique command reservations in sorted UUID order using the stream-scoped uniqueness constraint. Classify existing reservations and any now-visible exact replay.</li>
+<li>Lock the stream counter for pending assignments. For a supplied base version, read the entity version under the transaction's locking discipline. On mismatch, release a newly acquired reservation for that attempt and record rejection.</li>
+<li>Advance only for accepted events. Persist assignments, entity-version effects, command consumption and receipts within the transaction. On database failure roll back the transaction. A successful response can contain several distinct per-event results.</li>
+</ol>
+<p>The common serialization point for competing stream writers is the counter row. PostgreSQL holds the relevant <a href="https://www.postgresql.org/docs/current/explicit-locking.html">row locks</a> through the transaction. This argument assumes every writer uses the same database and follows the protocol.</p>
+<h3>Counterexample to batch equivalence</h3>
+<p>Start at version 1 with command C unused. Submit two valid fresh events with C in order, the first against version 0 and the second against version 1. Within a single API batch, early filtering removes the second candidate. The first conflicts. Neither is accepted. Within a single validator block, the first conflicts and the second succeeds.</p>
+<p>The repository's parity tests compare 125 ordered three-event traces, using separate SQL submissions against a validator block. A distinct test exercises the counterexample above. Equivalence across arbitrary batch boundaries would be a stronger and false claim.</p></article><footer><a href="#cover">Contents</a><span>0.11.0 candidate · 3fbee4b</span><b>07 / 15</b></footer></section><section id="s07" class="sheet"><header><a href="#cover" class="brand"><svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor">
+<path d="M1 9 16 1 31 9 16 17Z M1 16 5 14 16 20 27 14 31 16 16 24Z M1 23 5 21 16 27 27 21 31 23 16 31Z"></path>
+</svg> StateSet <small>Sequencer</small></a>
+    <div class="ref">Protocol yellow paper</div></header><article style="--size: 17px;"><span class="label">Section 07</span><h2>Commitments at two scopes</h2><p>Here <code>t</code>, <code>s</code> and <code>e</code> are raw tenant, store and event UUID bytes. Let <code>E</code> denote the event signing digest and <code>σ</code> the 64-byte Ed25519 agent signature. The following tree rules use fixed-width digests.</p>
+<pre><code class="text">Pad       = H(ASCII("VES_PAD_LEAF_V1"))
+Node(l,r) = D("VES_NODE_V1", l, r)
+L(k)      = D("VES_LEAF_V1", t, s, U64(k), E, σ)
+R(v)      = D("VES_RECEIPT_V1", t, s, e, U64(v), E)
+O(d,v)    = D("STATESET_VES_OUTCOME_V1", U8(d), R(v))
+</code></pre>
+
+<p>For a nonempty vector of length <em>m</em>, append <code>Pad</code> leaves on the right to the smallest power of two at least <em>m</em>. Pair adjacent nodes left to right until one digest remains. A singleton is its own root. The root of the empty vector is <code>Z</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Decision</th>
+<th align="right">Tag d</th>
+<th>Value v</th>
+<th>Accepted leaf</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Accepted</td>
+<td align="right">0</td>
+<td>Assigned sequence</td>
+<td><code>L(v)</code></td>
+</tr>
+<tr>
+<td>Duplicate command</td>
+<td align="right">1</td>
+<td>Zero</td>
+<td>None</td>
+</tr>
+<tr>
+<td>Version conflict</td>
+<td align="right">2</td>
+<td>Actual entity version</td>
+<td>None</td>
+</tr>
+</tbody>
+</table>
+<p>The block's <code>receipts_root</code> is the tree over all <code>O(d,v)</code> in body order. A standalone signed receipt uses the receipt digest for an assignment under its configured receipt scheme. An outcome proof uses the tagged leaf plus certified inclusion.</p>
+<h3>Per-stream progression</h3>
+<p>For each stream with <em>m</em> acceptances, let <code>M</code> be its tree of accepted leaves in order, <code>b</code> its new head and <code>a = b − m + 1</code>. Apply exactly one update for this block.</p>
+<pre><code class="text">I  = D("VES_STREAM_V1", t, s)
+r′ = D("VES_STATE_ROOT_V1", I, r, M, U64(a), U64(b), U32(m))
+</code></pre>
+
+<p>The prior root <code>r</code> comes from the parent stream head. A stream with zero acceptances keeps both its head and root. A conflict therefore contributes to the block's decision commitment without modifying the stream chain.</p></article><footer><a href="#cover">Contents</a><span>0.11.0 candidate · 3fbee4b</span><b>08 / 15</b></footer></section><section id="s08" class="sheet"><header><a href="#cover" class="brand"><svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor">
+<path d="M1 9 16 1 31 9 16 17Z M1 16 5 14 16 20 27 14 31 16 16 24Z M1 23 5 21 16 27 27 21 31 23 16 31Z"></path>
+</svg> StateSet <small>Sequencer</small></a>
+    <div class="ref">Protocol yellow paper</div></header><article style="--size: 16.75px;"><span class="label">Section 08</span><h2>Block and history encoding</h2><p>Let <code>A</code> be a typed vector of at most 256 events, possibly empty. Require the event bytes <code>b</code> to satisfy <code>R(parse(b)) = b</code> and <code>len(b) ≤ 524288</code>. A fixed-committee block has body <code>b</code> and body commitment <code>Bₕ = H(b)</code>. A rotating block adds a bounded metadata prefix as described in §10.</p>
+<p>Let <code>Oₕ</code> be the decision root and <code>r′₁ ... r′ᵤ</code> the new roots for streams with acceptances. Sort by the pair of tenant and store UUIDs in ascending byte order. Commit the ordered roots without an extra count field.</p>
+<pre><code class="text">Tₕ = D("STATESET_VES_HISTORY_V1", Tₕ₋₁, Bₕ, Oₕ, r′₁, ..., r′ᵤ)
+ID(header) = D("STATESET_VES_BLOCK_V1", encode(header))
+</code></pre>
+
+<h3>Fixed 180-byte header</h3>
+<table>
+<thead>
+<tr>
+<th align="right">Offset</th>
+<th align="right">Length</th>
+<th>Field</th>
+<th>Encoding</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="right">0</td>
+<td align="right">32</td>
+<td>network</td>
+<td>N</td>
+</tr>
+<tr>
+<td align="right">32</td>
+<td align="right">8</td>
+<td>height</td>
+<td>U64</td>
+</tr>
+<tr>
+<td align="right">40</td>
+<td align="right">32</td>
+<td>parent</td>
+<td>ID of parent header</td>
+</tr>
+<tr>
+<td align="right">72</td>
+<td align="right">8</td>
+<td>time_ms</td>
+<td>I64, Unix milliseconds</td>
+</tr>
+<tr>
+<td align="right">80</td>
+<td align="right">32</td>
+<td>body_hash</td>
+<td>Bₕ</td>
+</tr>
+<tr>
+<td align="right">112</td>
+<td align="right">4</td>
+<td>count</td>
+<td>U32, number of decisions</td>
+</tr>
+<tr>
+<td align="right">116</td>
+<td align="right">32</td>
+<td>receipts_root</td>
+<td>Oₕ</td>
+</tr>
+<tr>
+<td align="right">148</td>
+<td align="right">32</td>
+<td>state_root</td>
+<td>Tₕ</td>
+</tr>
+</tbody>
+</table>
+<p>Concatenate fields without padding. The transported block appends a Commonware-encoded byte vector after the header. The header hash excludes that length framing.</p>
+<p>Fixed genesis uses height and time zero, parent and receipts root <code>Z</code>, count zero, body bytes <code>[]</code> and initial history root <code>N</code>. A rotating genesis wraps the empty event array with its initial epoch metadata. Every child increments height exactly once and has a strictly increasing, representable time. An empty child has no stream updates but still advances history.</p></article><footer><a href="#cover">Contents</a><span>0.11.0 candidate · 3fbee4b</span><b>09 / 15</b></footer></section><section id="s09" class="sheet"><header><a href="#cover" class="brand"><svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor">
+<path d="M1 9 16 1 31 9 16 17Z M1 16 5 14 16 20 27 14 31 16 16 24Z M1 23 5 21 16 27 27 21 31 23 16 31Z"></path>
+</svg> StateSet <small>Sequencer</small></a>
+    <div class="ref">Protocol yellow paper</div></header><article style="--size: 17px;"><span class="label">Section 09</span><h2>Consensus and ordered delivery</h2><p>The validator integrates <a href="https://docs.rs/commonware-consensus/latest/commonware_consensus/simplex/index.html">Commonware Simplex</a>, using the locked 2026.11.0 crates, a threshold BLS12-381 MinSig certificate scheme and Ed25519 peer identities. Fixed networks use randomized leadership. Rotating networks use round-robin leadership. The following describes the integration boundary. Use the locked engine's view rules and codec when implementing a peer.</p>
+<h3>From proposal to certificate</h3>
+<ol>
+<li>A proposer resolves the parent ledger, including any speculative ancestors. It selects pending events while respecting the block bounds and excluding IDs already present on that branch. The queue gives no global first-arrival guarantee.</li>
+<li>A verifier obtains the exact parent, checks consensus context and replays the proposed transition. It delays verification of a proposed time more than two seconds ahead of its local clock. Time disagreement may therefore affect progress.</li>
+<li>Simplex distinguishes notarization, certification and finalization. A quorum of notarize votes enables the certification step. Honest participants apply the engine's view and signing rules before sending finalize votes. Nullification can advance past a failed view. A timeout by itself authorizes no final decision.</li>
+<li>A valid finalization authenticates a proposal digest and finalizes its ancestors. A client may need a short header chain to connect the decision block to a later certified tip.</li>
+</ol>
+<h3>Ordered application</h3>
+<p>Marshal delivers finalized blocks in order. For an already applied height, require the stored block to equal the redelivery. Otherwise replay against the applied tip and commit the block, decisions, accepted events, deduplication records, counters, versions, stream updates and inbox removals together. A failed write cannot publish half of the transition. Acknowledge delivery only after durable commit.</p>
+<p>A notarized branch may be available to a proposer before local application. It must remain isolated from the committed index. A local application backlog can delay receipt service even when the consensus network advances. Observe committed height, known height and pending work separately.</p></article><footer><a href="#cover">Contents</a><span>0.11.0 candidate · 3fbee4b</span><b>10 / 15</b></footer></section><section id="s10" class="sheet"><header><a href="#cover" class="brand"><svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor">
+<path d="M1 9 16 1 31 9 16 17Z M1 16 5 14 16 20 27 14 31 16 16 24Z M1 23 5 21 16 27 27 21 31 23 16 31Z"></path>
+</svg> StateSet <small>Sequencer</small></a>
+    <div class="ref">Protocol yellow paper</div></header><article style="--size: 15.75px;"><span class="label">Section 10</span><h2>Epochs and membership</h2><p>In fixed mode <code>epoch(h) = 0</code>. For a rotating committee with <code>L</code> blocks per epoch, require <code>4n ≤ L ≤ 1,000,000</code>. Set <code>epoch(h) = floor(h / L)</code>. For a requested epoch <code>j &gt; 0</code>, the boundary that authorizes it is at height <code>jL − 1</code>, certified under the preceding epoch's rules.</p>
+<h3>Body format</h3>
+<pre><code class="text">metadata = U8(change_present) ‖ codec(proposal_context)
+           ‖ codec(optional_reshare_payload)
+           ‖ [codec(byte_vector(R(change)))]
+body     = metadata ‖ b
+Bₕ       = D("STATESET_VES_EPOCH_BODY_V1", H(metadata), H(b))
+</code></pre>
+
+<p>Use the pinned Commonware codecs. Brackets above indicate bytes present only for flag 1. Metadata is limited to 131,072 bytes and the encoded JSON change to 16,384 bytes. Validate the proposal's epoch and parent digest. Boundary metadata must announce the next epoch at the last position of the current one. Other nonempty resharing payloads are confined to the allowed second-half window.</p>
+<h3>Resolve the voting set</h3>
+<p>For epoch zero, require the initial roster and no epoch proof in the admission proof. For a positive epoch, verify the boundary header chain and finalization (§11), require its exact expected height and recompute its body commitment from the supplied metadata and event hash. Validate the encoded epoch record against the original group key, threshold and roster size. Use the participants of the actual resharing output to verify admission signatures. An unsuccessful handoff can retain the previous committee.</p>
+<p>Scheduled rotation uses a standby. Governed changes additionally require protected storage, candidate consent and quorum approval for the applicable network and epoch. Ordering a nomination and obtaining a voting share are distinct stages. A later standalone governed proof authenticates the certified epoch artifact. Reconstructing every eligibility decision requires replay of the intervening changes.</p>
+<p>For a same-epoch retry keep the original request. To advance to epoch <code>j</code>, verify a certified tip, compute the voting epoch for its next height and enforce the caller's ceiling. Keep the signed events. Derive the new challenge from the first 16 bytes of <code>D("STATESET_VES_ADMISSION_RETRY_V1", Q_original, U64(j))</code> with the UUID variant set to RFC 4122 and version to 8. Recompute the request digest. The ceiling applies to admission. Finalization may occur later.</p></article><footer><a href="#cover">Contents</a><span>0.11.0 candidate · 3fbee4b</span><b>11 / 15</b></footer></section><section id="s11" class="sheet"><header><a href="#cover" class="brand"><svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor">
+<path d="M1 9 16 1 31 9 16 17Z M1 16 5 14 16 20 27 14 31 16 16 24Z M1 23 5 21 16 27 27 21 31 23 16 31Z"></path>
+</svg> StateSet <small>Sequencer</small></a>
+    <div class="ref">Protocol yellow paper</div></header><article style="--size: 16.25px;"><span class="label">Section 11</span><h2>Receipt and batch verification</h2><p>A receipt contains an outcome, a Merkle inclusion proof, a nonempty list of headers and a hex-encoded Commonware finalization. Inputs supplied independently by the caller are the trusted committee and the original signed event. Reject any failed check.</p>
+<h3>Shared finality predicate</h3>
+<pre><code class="text">require first.network = N and first.height &gt; 0
+for each adjacent pair (p, c) in headers
+    require c.network = N
+    require c.height = checked_add(p.height, 1)
+    require c.parent = ID(p)
+tip ← last header
+F ← decode Finalization&lt;Scheme, Digest&gt;(unhex(certificate))
+require F.proposal.round.epoch = epoch(tip.height)
+require F.proposal.payload = ID(tip)
+require F.verify(namespace, original_group_public_key)
+</code></pre>
+
+<p>The last line abbreviates the pinned scheme's certificate verifier. Passing the digest alone to a generic signature verifier would omit the signed proposal context.</p>
+<h3>Event predicate</h3>
+<p>Revalidate the signed event (§02–03). Match tenant, store, event ID and signing digest to the outcome. Recompute <code>O(d,v)</code> from the supplied decision. For count <em>m</em> in the <strong>first</strong> header, require <code>0 ≤ i &lt; m ≤ 256</code> and exactly <code>ceil(log₂ m)</code> siblings. Require the advertised leaf hash and directions to agree with the recomputed leaf and index.</p>
+<p>Starting at that leaf, combine siblings from bottom to top. At level <em>j</em>, bit <em>j</em> of <em>i</em> equals zero when the running value is the left child. The corresponding stored direction is true. Compare the final digest with the first header's receipts root. Only then return the decision.</p>
+<h3>Stream-update predicate</h3>
+<p>Verify the same finality predicate and link the previous header to the first. Require a positive inclusive range of exactly the reported leaf count, bounded by block count. Recompute the stream root, check the batch UUID bytes equal its first 16 bytes and require it in the supplied root list. Bound the list by block count. Recompute §08's history digest using the previous header and ordered list. Event membership in that stream still requires an accepted-leaf path.</p></article><footer><a href="#cover">Contents</a><span>0.11.0 candidate · 3fbee4b</span><b>12 / 15</b></footer></section><section id="s12" class="sheet"><header><a href="#cover" class="brand"><svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor">
+<path d="M1 9 16 1 31 9 16 17Z M1 16 5 14 16 20 27 14 31 16 16 24Z M1 23 5 21 16 27 27 21 31 23 16 31Z"></path>
+</svg> StateSet <small>Sequencer</small></a>
+    <div class="ref">Protocol yellow paper</div></header><article style="--size: 16.75px;"><span class="label">Section 12</span><h2>Safety claims and limits</h2><p>Assume authentic genesis and committee material, collision-resistant hashing, valid signature implementations, at most <em>f</em> faulty voters per active committee, correct share custody and the Commonware safety and reconfiguration assumptions. The following are local arguments about the integration. The underlying consensus argument is separate. See <a href="https://eprint.iacr.org/2023/463.pdf">Chan and Pass, Simplex Consensus</a>.</p>
+<h3>Transition invariants</h3>
+<p><strong>Determinism.</strong> Fix a valid parent and a candidate. Each check uses the fixed grants and materialized parent state. By induction on the event index, the current maps determine the same branch, outcome and subsequent maps. The event and outcome order is explicit. Sorting stream updates removes local map iteration order from the history hash. Local time affects when a voter verifies the candidate.</p>
+<p><strong>Contiguity.</strong> If a stream starts at <em>k</em> and exactly <em>m</em> events for it are accepted, the resulting sequence interval is <em>k + 1</em> through <em>k + m</em>. Each acceptance increments exactly once. All other branches leave the counter unchanged. An invalid candidate never applies its private increments.</p>
+<p><strong>Uniqueness.</strong> A decided event ID enters the replay map before any later event executes. A successful command sets the stream-scoped reservation before later checks. A second use cannot enter the acceptance branch on that history. This guarantees neither an exactly-once external side effect nor a particular processing deadline.</p>
+<p><strong>Quorum intersection.</strong> In one committee, two quorums overlap in at least <code>2q − n = f + 1</code> voters. At least one is honest. Exclusion of conflicting finalizations across views also depends on the engine's voting rules, durable records and verification of ancestry. The overlap calculation alone cannot prove reconfiguration safety.</p>
+<h3>Availability and cost</h3>
+<p>Progress requires eventual communication, a participating quorum, working storage and leaders able to propose valid blocks. Local scheduling does not establish censorship resistance. With <em>m</em> decisions the receipt path has <em>ceil(log₂ m)</em> siblings, at most eight. A proof spanning <em>d</em> headers additionally carries <em>180d</em> raw header bytes and a certificate, before JSON expansion. A stream-update proof can carry one new root per accepting stream.</p></article><footer><a href="#cover">Contents</a><span>0.11.0 candidate · 3fbee4b</span><b>13 / 15</b></footer></section><section id="s13" class="sheet"><header><a href="#cover" class="brand"><svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor">
+<path d="M1 9 16 1 31 9 16 17Z M1 16 5 14 16 20 27 14 31 16 16 24Z M1 23 5 21 16 27 27 21 31 23 16 31Z"></path>
+</svg> StateSet <small>Sequencer</small></a>
+    <div class="ref">Protocol yellow paper</div></header><article style="--size: 18px;"><span class="label">Section 13</span><h2>Worked block and verification vectors</h2><p>The supplied <a href="example/request.json">example</a> uses one empty stream, one entity and six signed attempts. All appear in the same order as submitted in this particular block. Command A is repeated at index 3. The other commands are distinct. The outcomes, written as <em>(tag, value)</em>, are <code>(0,1), (2,1), (0,2), (1,0), (0,3), (0,4)</code>.</p>
+<figure><svg role="img" aria-label="Figure 1. The highlighted decisions have no accepted stream position." viewBox="0 0 670 94"><text x="2" y="28" font-weight="bold">All decisions</text><rect x="146" y="6" width="57" height="34" rx="4" stroke="#c4bca7" fill="#e9efec"></rect><text x="174.5" y="28" text-anchor="middle">i = 0</text><rect x="211" y="6" width="57" height="34" rx="4" stroke="#c4bca7" fill="#ffdf76"></rect><text x="239.5" y="28" text-anchor="middle">i = 1</text><rect x="276" y="6" width="57" height="34" rx="4" stroke="#c4bca7" fill="#e9efec"></rect><text x="304.5" y="28" text-anchor="middle">i = 2</text><rect x="341" y="6" width="57" height="34" rx="4" stroke="#c4bca7" fill="#ffdf76"></rect><text x="369.5" y="28" text-anchor="middle">i = 3</text><rect x="406" y="6" width="57" height="34" rx="4" stroke="#c4bca7" fill="#e9efec"></rect><text x="434.5" y="28" text-anchor="middle">i = 4</text><rect x="471" y="6" width="57" height="34" rx="4" stroke="#c4bca7" fill="#e9efec"></rect><text x="499.5" y="28" text-anchor="middle">i = 5</text><rect x="536" y="6" width="57" height="34" rx="4" stroke="#c4bca7" fill="#fbfaf6"></rect><text x="564.5" y="28" text-anchor="middle">pad</text><rect x="601" y="6" width="57" height="34" rx="4" stroke="#c4bca7" fill="#fbfaf6"></rect><text x="629.5" y="28" text-anchor="middle">pad</text><text x="2" y="78" font-weight="bold">Accepted events</text><rect x="146" y="56" width="57" height="34" rx="4" stroke="#c4bca7" fill="#e9efec"></rect><text x="174.5" y="78" text-anchor="middle">i = 0</text><rect x="211" y="56" width="57" height="34" rx="4" stroke="#c4bca7" fill="#e9efec"></rect><text x="239.5" y="78" text-anchor="middle">i = 2</text><rect x="276" y="56" width="57" height="34" rx="4" stroke="#c4bca7" fill="#e9efec"></rect><text x="304.5" y="78" text-anchor="middle">i = 4</text><rect x="341" y="56" width="57" height="34" rx="4" stroke="#c4bca7" fill="#e9efec"></rect><text x="369.5" y="78" text-anchor="middle">i = 5</text></svg><figcaption>Figure 1. The highlighted decisions have no accepted stream position.</figcaption></figure>
+
+<p>The decision tree pads six leaves to eight. For index 3, the three path directions are false, false, true, from the leaf upward. The accepted tree uses event indices 0, 2, 4 and 5 with sequences 1 through 4. Its depth is two. The stream starts with prior root <code>Z</code>. Its first history parent is the network ID.</p>
+<h3>SHA-256 results in hexadecimal</h3>
+<pre><code class="text">First event signing digest
+dd8f772f14d2a2cc7dbec830ee77e5de4ba9adfa530e9bbf20f9f6c06eafd742
+Decision root
+4887c8837d22dd1f10abd7373619f4de758e8421696658e695a258f4cf116426
+Accepted stream Merkle root
+c9023b7a3332ccaf15065fc918cc1f42105d6c9ae6196da509864a27fbbb52d7
+New stream root
+8b56a83b7c58d264c74b08bd6cea95062af7f1755b2b7032bc42f99d13b01019
+History root
+373a09302700c3313e77b306d0be78e70a95dc4585b2824e1735151f39b01569
+Block ID at height 1
+98c810ad82bfd22b1aab1150fc0b49bf3c203808d3361bd0d8593303ed837783
+</code></pre>
+
+<p>The remaining <a href="example/vectors.json">vectors</a> include the network ID, admission digest, body hash and both first leaves. The block time is <code>1797280038287</code> milliseconds. Treat the bundled committee as the trust root for this synthetic exercise only.</p></article><footer><a href="#cover">Contents</a><span>0.11.0 candidate · 3fbee4b</span><b>14 / 15</b></footer></section><section id="s14" class="sheet"><header><a href="#cover" class="brand"><svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor">
+<path d="M1 9 16 1 31 9 16 17Z M1 16 5 14 16 20 27 14 31 16 16 24Z M1 23 5 21 16 27 27 21 31 23 16 31Z"></path>
+</svg> StateSet <small>Sequencer</small></a>
+    <div class="ref">Protocol yellow paper</div></header><article style="--size: 16.25px;"><span class="label">Section 14</span><h2>Recovery and conformance</h2><h3>Local recovery contract</h3>
+<p>A signed restart checkpoint caches a consistent ledger view. Verify the local signature, network and stored header before replaying later blocks. A missing or unusable cache normally requires replay. A signed checkpoint that conflicts with a stored block stops startup. Rebuild a lost database from verified history with the original vote journal. A replacement database cannot reconstruct the signer's record of earlier votes. Permanently losing that record calls for retiring the signer and using an authorized replacement where supported.</p>
+<p>Monitor committed height, time since its last advance, pending count, known height, peer participation and client completion. A voter can report no lag relative to a stalled network. The <a href="measurements/README.md">measurement records</a> give a concrete example.</p>
+<h3>Verify the bundled proof</h3>
+<p>From the repository root, use the pinned Rust toolchain and the prerequisites in the <a href="../../COMMONWARE.md">validator guide</a>. Building requires dependencies. Verification itself needs no database, network or private keys.</p>
+<pre><code class="sh">cargo +1.99.0 build --release --locked --no-default-features \
+  --features commonware --bin ves-validator
+P=docs/papers/0.11.0/example
+python3 "$P/check_example.py" --validator target/release/ves-validator
+</code></pre>
+
+<p>The Python replay recomputes the hashes and decisions for this one fixture. The validator verifies the admission and finality signatures. Expect <code>replicationVerified = true</code> and six decisions. For negative tests, use a fresh copy for each change. Alter one base version, one direction bit, the request challenge or one certificate byte. Each altered submission must fail verification.</p>
+<h3>Implementation index</h3>
+<p>At commit <code>3fbee4b8892f4cf76100c7eb7819fd1ac10d9bab</code>, use <code>src/crypto/hash.rs</code> for byte encodings and <code>src/infra/ves_commitment.rs</code> for tree construction. Under <code>src/consensus/</code>, refer to <code>inbox.rs</code> and <code>replication.rs</code> for admission, <code>execution.rs</code> and <code>application.rs</code> for transition and delivery, <code>epoch.rs</code> and <code>submission/epochs.rs</code> for membership and retries, and <code>block.rs</code> and <code>anchoring.rs</code> for proof predicates. The regression suites include <code>tests/parity.rs</code> and <code>tests/simulation.rs</code> under the same directory.</p></article><footer><a href="#cover">Contents</a><span>0.11.0 candidate · 3fbee4b</span><b>15 / 15</b></footer></section></main></body></html>

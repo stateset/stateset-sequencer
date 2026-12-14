@@ -2,6 +2,9 @@
 
 **Yellow Paper v0.2.7 | April 2026**
 
+> Historical edition. See the [0.11.0 candidate yellow paper](papers/0.11.0/yellowpaper.md)
+> for VES v2, Simplex finality and a complete verification example.
+
 ---
 
 ## Abstract

@@ -1,0 +1,30 @@
+{
+  "chain_id": "local-3a76a6ff-0604-4399-beab-6abbea220be3",
+  "public_polynomial": "000000000403a55fa8680373910ce6a472106c2469a5fb44a9796bce3320ecef3caed7e385512c25977f8d6f71a37f98265284aa5d8f0d24f04cc02397032c7ecc4ec60d708d4fee29ff4901fdf2a781467971845a5917020c7356689fac936159bdc4244d1fb4997948a9cb4472f23c88cc86c1cbf6515364a2ebb117f6f85ecc95f72df73be6b3141d61aba460223caae45d65cc9a13806d69b4eed0c07eb61ce98d58953db9fa5cd2d320e8064c276291ed5be5faf8cb371f6ae703d6af07d4ede2273ebf8f237fa0a6edd7ed75d9087be4d730f886d370e3072b5b4b11a2e88675a6926fc850c26095cacaf2145ef1be6a5f4727110e2f3c903671f446844cc33457624d80af9f807d5d2d538e8cfaa5448c1062dfee7e9ed16170079543b6ca9acfb71e",
+  "validators": {
+    "289b13b6cdf5c3fc470f661ebd3fa8500f4229c9f78eb9ada28cf16049441ac3": "127.0.0.1:30059",
+    "7630044bb2fb4b1ea2acce0895f3c1a6ee53fe40d419433d558577fb1bfeadc9": "127.0.0.1:30058",
+    "865617285c796d38751cec44c9c0e0ce6fe2cd28dfad319a0f267dc9e1b4f07c": "127.0.0.1:30057",
+    "e8ad9aa569a79f457cd4b07931ccc1a748a28cbb1ac1a3c5b55c57a7902664ce": "127.0.0.1:30060"
+  },
+  "agents": [
+    {
+      "store_id": "9628be4c-3bf9-4e8c-a2fb-a683300af19f",
+      "key_id": 1,
+      "public_key": "561c1bef0e99b49687dd65e4d68ee9e44d06cf5cf364f4c7164fa6753f202210",
+      "policy": {
+        "tenantId": "686ccd8a-9b27-4e5e-9d52-0b8d2bc87002",
+        "agentId": "793bdb6a-5e9a-4a76-855a-a4fc40f047fd",
+        "allowedEventTypes": [
+          "order.*"
+        ],
+        "allowedEntityTypes": [
+          "order"
+        ],
+        "requireBaseVersion": true,
+        "maxPayloadBytes": 65536,
+        "enabled": true
+      }
+    }
+  ]
+}

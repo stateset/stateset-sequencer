@@ -34,6 +34,8 @@ jobs:
         run: cargo build --release --locked --no-default-features --features commonware --bin ves-validator
       - name: Test release packaging
         run: python3 scripts/test_commonware_release_unit.py
+      - name: Verify the signed example from the 0.11.0 papers
+        run: python3 docs/papers/0.11.0/example/check_example.py --validator "$VALIDATOR_BIN"
       - name: Verify finality and recovery with the exact binary to upload
         run: |
           python3 scripts/test_commonware.py --soak 10 1 4 --simplex-profile wan \

@@ -1,0 +1,436 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StateSet Sequencer · Technical whitepaper · 0.11.0</title>
+<style>* { box-sizing: border-box }
+:root {
+  --ink: #132b43;
+  --muted: #445b70;
+  --accent: #1255b0;
+  --wash: #eef5ff;
+  --cover: #e6f0ff;
+  --rule: #c6d5e3;
+  --mono: 'DejaVu Sans Mono', monospace;
+  --sans: 'Liberation Sans', Arial, sans-serif;
+  --serif: 'TeX Gyre Pagella', Palatino, 'Book Antiqua', Georgia, serif;
+}
+body.yellowpaper {
+  --ink: #222924;
+  --muted: #4e594f;
+  --accent: #895107;
+  --wash: #fff5d6;
+  --cover: #ffdf76;
+  --rule: #dad6c6;
+}
+body { margin: 0; color: var(--ink); background: #dce1e6; font-family: var(--sans) }
+a { color: var(--accent); text-decoration: underline; text-underline-offset: .17em }
+a:hover { text-decoration-thickness: 2px }
+a:not([href]) { color: inherit; text-decoration: none }
+.sheet {
+  width: 210mm; height: 296.6mm; background: white; margin: 24px auto;
+  padding: 13mm 16mm 12mm; display: flex; flex-direction: column;
+  box-shadow: 0 4px 15px #1c33481c; position: relative;
+}
+header, footer, .brand, .ref { display: flex; align-items: center }
+header, footer { justify-content: space-between; flex: none }
+header { border-bottom: 1px solid var(--rule); padding-bottom: 15px }
+.brand { gap: 8px; font-size: 18px; font-weight: 700; letter-spacing: -.04em }
+.brand svg { width: 27px; height: 27px }
+.brand small { font-weight: 400; margin-left: 5px; color: var(--muted); letter-spacing: 0; font-size: 14px }
+.ref, footer, .label, .contents h2, figcaption { font-family: var(--mono) }
+.ref, .label, .contents h2 { letter-spacing: .105em; text-transform: uppercase; font-size: 11.5px; font-weight: 600 }
+.ref { gap: 10px; color: var(--accent) }
+footer { padding-top: 14px; border-top: 1px solid var(--rule); font-size: 11px; color: var(--muted); margin-top: auto }
+footer a, .brand { text-decoration: none; color: inherit }
+footer b { font-size: 13px; color: var(--ink) }
+article { font: var(--size, 17px)/1.43 var(--serif); padding: 1.56em 0 .38em }
+h2, h3 { margin: 0; font-family: var(--sans); line-height: 1.12 }
+article h2 { font-size: 2.02em; font-weight: 600; letter-spacing: -.04em; margin-bottom: .62em; text-wrap: balance }
+h3 { font-size: 1.13em; margin: 1.1em 0 .46em; letter-spacing: -.018em }
+.label { font-size: .72em; display: block; margin-bottom: 1em; color: var(--accent) }
+p { margin: 0 0 .79em }
+article p, article li, .abstract { text-wrap: pretty }
+ul, ol { padding-left: 1.32em; margin: .85em 0 }
+li { margin-bottom: .54em; padding-left: .28em }
+li::marker { color: var(--accent); font: bold .95em var(--sans) }
+code { font: .79em var(--mono); overflow-wrap: anywhere }
+pre { border-left: .2em solid var(--accent); background: var(--wash); margin: .9em 0; padding: .84em 1em; line-height: 1.36 }
+pre code { display: block; line-height: 1.47; font-size: .776em; white-space: pre-wrap; overflow-wrap: anywhere }
+blockquote { background: var(--wash); border-left: 3px solid var(--accent); margin: 1em 0 0; padding: .82em 1em }
+blockquote p { margin: 0 }
+table { border-collapse: collapse; width: 100%; font: .87em/1.31 var(--sans); margin: .96em 0 1.12em }
+td, th { padding: .51em .59em; vertical-align: top; text-align: left; border-bottom: 1px solid var(--rule) }
+th { color: var(--accent); background: var(--wash); font-weight: 700; border-top: 1px solid var(--accent) }
+td:first-child { font-weight: 600; min-width: 5em }
+td code { font-size: .89em }
+figure { margin: .8em 0 1.15em }
+figure svg { width: 100%; display: block; font: 14px var(--sans); fill: var(--ink) }
+figcaption { color: var(--muted); font: .75em/1.34 var(--sans); margin-top: .35em }
+.cover { background: var(--cover); --rule: #172d413b }
+.cover .ref { color: var(--ink) }
+.hero { position: relative; margin: 48px 0 27px; display: flex; align-items: center; min-height: 220px }
+.hero svg { width: 38%; margin-left: auto }
+h1 { font: 700 73px/.97 var(--sans); letter-spacing: -.072em; margin: 0 }
+.subtitle { font: 27px/1.15 var(--serif); letter-spacing: -.023em; max-width: 585px; margin: 0 0 22px; text-wrap: balance }
+.abstract { font: 17.6px/1.43 var(--serif); max-width: 640px; margin-right: 0 }
+.contents { margin-top: auto; margin-bottom: 24px; border-top: 1px solid var(--rule); padding-top: 18px }
+.contents h2 { margin-bottom: 14px }
+.links { columns: 2; column-gap: 24px }
+.links a { break-inside: avoid; display: flex; gap: 10px; color: var(--ink); text-decoration: none; padding: 5px 0; font-size: 14px; line-height: 1.22 }
+.links a span { color: var(--accent); font: 12px var(--mono); flex: none }
+.links a:hover { text-decoration: underline }
+.cover footer { margin-top: 0 }
+.adjacent { font: 12px/1.4 var(--sans); color: var(--muted); margin: 6px 0 10px }
+@page { size: A4; margin: 0 }
+@media screen and (min-width: 806px) {
+  .sheet { min-height: 296.6mm; height: auto }
+}
+@media print {
+  html, body { print-color-adjust: exact; -webkit-print-color-adjust: exact; background: white }
+  .sheet { margin: 0; break-after: page; box-shadow: none }
+  .sheet:last-child { break-after: auto }
+}
+@media screen and (max-width: 805px) {
+  .sheet { width: 100%; height: auto; min-height: 0; margin: 0 0 10px; padding: 24px 5vw }
+  header { gap: 14px }
+  .brand small { display: none }
+  .ref { font-size: 10px; text-align: right }
+  .hero { margin: 24px 0; min-height: 110px }
+  .hero h1 { font-size: 10vw }
+  .subtitle { font-size: 25px }
+  .abstract, article { font-size: 16px }
+  article h2 { font-size: 1.65em }
+  footer { margin-top: 20px; gap: 10px; font-size: 10px }
+  .links { columns: 1 }
+  .contents { margin-top: 20px }
+  table { font-size: max(12px, .83em); display: block; overflow-x: auto }
+  th,td { padding: .45em .38em }
+  pre { overflow-x: auto }
+  pre code { white-space: pre; overflow-wrap: normal }
+  .cover footer { flex-wrap: wrap }
+}
+</style></head><body class="whitepaper"><main><section class="sheet cover" id="cover"><header><a href="#cover" class="brand"><svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor">
+<path d="M1 9 16 1 31 9 16 17Z M1 16 5 14 16 20 27 14 31 16 16 24Z M1 23 5 21 16 27 27 21 31 23 16 31Z"></path>
+</svg> StateSet <small>Sequencer</small></a>
+    <div class="ref">Technical whitepaper</div></header>
+    <div class="hero"><h1>StateSet <br>Sequencer</h1><svg viewBox="0 0 245 238" aria-hidden="true" fill="none" stroke="var(--ink)"><path opacity=".12" d="M10 12h225M14 6v225"></path><path opacity=".12" d="M10 31h225M33 6v225"></path><path opacity=".12" d="M10 50h225M52 6v225"></path><path opacity=".12" d="M10 69h225M71 6v225"></path><path opacity=".12" d="M10 88h225M90 6v225"></path><path opacity=".12" d="M10 107h225M109 6v225"></path><path opacity=".12" d="M10 126h225M128 6v225"></path><path opacity=".12" d="M10 145h225M147 6v225"></path><path opacity=".12" d="M10 164h225M166 6v225"></path><path opacity=".12" d="M10 183h225M185 6v225"></path><path opacity=".12" d="M10 202h225M204 6v225"></path><path opacity=".12" d="M10 221h225M223 6v225"></path><path stroke-width="1.6" d="M28 48L190 25"></path><path stroke-width="1.6" d="M190 25L216 174"></path><path stroke-width="1.6" d="M216 174L57 205"></path><path stroke-width="1.6" d="M57 205L28 48"></path><path stroke-width="1.6" d="M28 48L118 114"></path><path stroke-width="1.6" d="M190 25L118 114"></path><path stroke-width="1.6" d="M216 174L118 114"></path><path stroke-width="1.6" d="M57 205L118 114"></path><circle cx="28" cy="48" r="18" stroke-width=".7"></circle><circle fill="var(--ink)" cx="28" cy="48" r="12" stroke-width="2"></circle><circle cx="190" cy="25" r="18" stroke-width=".7"></circle><circle fill="var(--ink)" cx="190" cy="25" r="12" stroke-width="2"></circle><circle cx="216" cy="174" r="18" stroke-width=".7"></circle><circle fill="var(--ink)" cx="216" cy="174" r="12" stroke-width="2"></circle><circle cx="57" cy="205" r="18" stroke-width=".7"></circle><circle fill="var(--cover)" cx="57" cy="205" r="12" stroke-width="2"></circle><rect x="101" y="97" width="34" height="34" rx="4" fill="var(--ink)"></rect><path d="M109 108h18M109 114h18M109 120h12" stroke="var(--cover)" stroke-width="2"></path></svg></div>
+    <div class="subtitle">Verifiable event ordering for autonomous commerce</div><div class="abstract"><p>Two agents can each hold a valid key, read the same order and independently produce a valid update. Which update took effect? StateSet gives the participants a common order for evaluating their requests and evidence of the resulting decisions.</p>
+<p>This paper follows six signed events from submission to verification. It compares the PostgreSQL service with the permissioned Commonware Simplex validator, explains what a client can infer from each proof, and examines a recovery experiment in which a voter caught up several seconds before the network resumed producing blocks.</p></div>
+    <div class="adjacent"><p>Implementation snapshot <code>3fbee4b</code> · Companion <a href="yellowpaper.html">protocol yellow paper</a></p></div>
+    <div class="contents"><h2>Contents</h2><nav class="links"><a href="#s01"><span>01</span>The race for an order</a><a href="#s02"><span>02</span>Two ways to establish order</a><a href="#s03"><span>03</span>What happens to a submission</a><a href="#s04"><span>04</span>Six events, four stream positions</a><a href="#s05"><span>05</span>Who must be trusted?</a><a href="#s06"><span>06</span>What the evidence can establish</a><a href="#s07"><span>07</span>When a ready voter is still waiting</a><a href="#s08"><span>08</span>Deployment decisions and evidence</a></nav></div>
+    <footer><span>0.11.0 candidate</span><span>14 December 2026</span></footer></section><section id="s01" class="sheet"><header><a href="#cover" class="brand"><svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor">
+<path d="M1 9 16 1 31 9 16 17Z M1 16 5 14 16 20 27 14 31 16 16 24Z M1 23 5 21 16 27 27 21 31 23 16 31Z"></path>
+</svg> StateSet <small>Sequencer</small></a>
+    <div class="ref">Technical whitepaper</div></header><article style="--size: 17.25px;"><span class="label">Section 01</span><h2>The race for an order</h2><p>An agent requests a change to a delivery address. A warehouse agent, working from the same order version, asks to release the shipment. If each acts as though its local view were authoritative, a package can be sent before the address change is resolved. Sorting by client timestamps leaves both clock error and deliberate backdating in the decision.</p>
+<p>A useful interface lets each agent say <strong>apply this update only against the version I read</strong>. The sequencer evaluates that condition against the ordered history. Suppose both requests cite version 7. The first accepted update advances the version to 8. The second receives a conflict identifying version 8. The second agent must read the revised order and decide whether its original intent still makes sense.</p>
+<h3>Three identifiers answer different questions</h3>
+<table>
+<thead>
+<tr>
+<th>Identifier</th>
+<th>Question</th>
+<th>Scope</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Event ID</td>
+<td>Have I seen this signed attempt?</td>
+<td>An event UUID</td>
+</tr>
+<tr>
+<td>Command ID</td>
+<td>Has this intended action succeeded already?</td>
+<td>A tenant and store</td>
+</tr>
+<tr>
+<td>Base version</td>
+<td>Is the entity still at the revision I read?</td>
+<td>A stream, entity type and entity ID</td>
+</tr>
+</tbody>
+</table>
+<p>The optional command ID lets a caller preserve its intent across revised attempts. A confirmed conflict leaves that command available. A timeout leaves its status unknown. Retrying the identical signed request first avoids inventing a second attempt before the client knows what happened.</p>
+<h3>Order has a scope</h3>
+<p>A stream is the pair of tenant and store identifiers. Accepted events receive consecutive sequence numbers within that stream. Two stores may each have an event numbered 42. In validator mode, the block height and position within that block also identify the order of decisions across streams. Neither order determines when the underlying real-world action occurred.</p>
+<blockquote>
+<p>A receipt can show that a warehouse update was accepted. A carrier scan, payment confirmation or inventory count requires its own evidence.</p>
+</blockquote></article><footer><a href="#cover">Contents</a><span>0.11.0 candidate · 3fbee4b</span><b>02 / 09</b></footer></section><section id="s02" class="sheet"><header><a href="#cover" class="brand"><svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor">
+<path d="M1 9 16 1 31 9 16 17Z M1 16 5 14 16 20 27 14 31 16 16 24Z M1 23 5 21 16 27 27 21 31 23 16 31Z"></path>
+</svg> StateSet <small>Sequencer</small></a>
+    <div class="ref">Technical whitepaper</div></header><article style="--size: 15.25px;"><span class="label">Section 02</span><h2>Two ways to establish order</h2><p>StateSet implements Verifiable Event Sync (VES) in two deployment models. The choice determines who can establish an order and what evidence a consumer can retain.</p>
+<figure><svg role="img" aria-label="Figure 1. Each deployment establishes order using its own authority." viewBox="0 0 670 130"><path d="M142 64H173V29H215M430 29H473" stroke="var(--accent)" fill="none" stroke-width="1.8"></path><path d="M207 24l8 5 -8 5Z" fill="var(--accent)"></path><path d="M465 24l8 5 -8 5Z" fill="var(--accent)"></path><rect x="215" width="215" y="6" height="46" rx="5" fill="var(--wash)"></rect><text x="322.5" y="34" text-anchor="middle" font-weight="bold">PostgreSQL transaction</text><rect x="473" width="195" y="6" height="46" rx="5" fill="var(--wash)"></rect><text x="570.5" y="34" text-anchor="middle" font-weight="bold">Operator receipt</text><path d="M142 64H173V99H215M430 99H473" stroke="var(--accent)" fill="none" stroke-width="1.8"></path><path d="M207 94l8 5 -8 5Z" fill="var(--accent)"></path><path d="M465 94l8 5 -8 5Z" fill="var(--accent)"></path><rect x="215" width="215" y="76" height="46" rx="5" fill="var(--wash)"></rect><text x="322.5" y="104" text-anchor="middle" font-weight="bold">Validator committee</text><rect x="473" width="195" y="76" height="46" rx="5" fill="var(--wash)"></rect><text x="570.5" y="104" text-anchor="middle" font-weight="bold">Certified decision</text><rect x="0" y="41" width="142" height="46" fill="var(--ink)" rx="5"></rect><text x="71" y="69" text-anchor="middle" fill="white">Signed event</text></svg><figcaption>Figure 1. Each deployment establishes order using its own authority.</figcaption></figure>
+
+<h3>The default service</h3>
+<p>The standard server accepts authenticated requests and uses PostgreSQL transactions. Multiple API processes can share the same database. They serialize assignments to one stream by locking its counter row. A version check uses a locked entity row, and a unique command reservation prevents two transactions from consuming one intent. A rollback discards the attempted changes together.</p>
+<p>An operator can sign receipts and publish Merkle commitments for later inspection. The production server requires a receipt signing key. A client that trusts this key can attribute an assignment to the operator. Detecting two inconsistent histories also requires comparing evidence across observers or against a trusted external commitment.</p>
+<h3>The permissioned validator network</h3>
+<p>The optional <code>ves-validator</code> executable runs Commonware Simplex. Each validator operates its own database, voting journal and signing share. Validators re-execute a proposed block from its parent. A client can verify a final decision using public committee information and the original event, even when the validator that served the proof is untrusted.</p>
+<table>
+<thead>
+<tr>
+<th>Design choice</th>
+<th>PostgreSQL service</th>
+<th>Simplex validator</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Ordering authority</td>
+<td>Database transaction</td>
+<td>Certified block history</td>
+</tr>
+<tr>
+<td>Stream position</td>
+<td>Assigned at ingestion</td>
+<td>Derived by ordered execution</td>
+</tr>
+<tr>
+<td>Authorization</td>
+<td>Service policies and registry</td>
+<td>Grants pinned in genesis</td>
+</tr>
+<tr>
+<td>Independent evidence</td>
+<td>Signed assignment, batch proof</td>
+<td>Certified decision and inclusion path</td>
+</tr>
+</tbody>
+</table>
+<p>These modes have separate write authorities. The standard server must never assign sequences in a validator projection. The validator is a development deployment in this candidate.</p></article><footer><a href="#cover">Contents</a><span>0.11.0 candidate · 3fbee4b</span><b>03 / 09</b></footer></section><section id="s03" class="sheet"><header><a href="#cover" class="brand"><svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor">
+<path d="M1 9 16 1 31 9 16 17Z M1 16 5 14 16 20 27 14 31 16 16 24Z M1 23 5 21 16 27 27 21 31 23 16 31Z"></path>
+</svg> StateSet <small>Sequencer</small></a>
+    <div class="ref">Technical whitepaper</div></header><article style="--size: 15.75px;"><span class="label">Section 03</span><h2>What happens to a submission</h2><p>An agent signs a VES v2 event after choosing the payload, command ID and base version. Version 2 binds both optional controls to the signature. A validator checks the signature, payload commitments and the agent's grant for the tenant and store. The client keeps the original signed event, a fresh challenge and the committee file obtained through a trusted channel.</p>
+<h3>First, establish durable admission</h3>
+<p>The receiving voter coordinates replication. For a four-voter committee, a proof carries signatures from three distinct voting identities over the same request digest. The digest binds the network, epoch, challenge and ordered event hashes. Under the one-fault assumption, at least two signers are honest. They have durably admitted the events or recognized them as already finalized.</p>
+<p>Admission gives the client evidence that it can resume its request. Events can still wait in an inbox, be combined with other submissions or land in different blocks. The acknowledgment assigns no sequence number.</p>
+<h3>Next, decide the outcome</h3>
+<p>A leader selects events from its local queue. Each validator evaluates the candidate against the same parent. Invalid input can invalidate the proposal. A valid but stale command instead produces a decision that the client can prove. A threshold certificate authenticates a finalized block, directly or through a certified descendant. Each node applies the resulting updates to its database in order.</p>
+<h3>Finally, verify before acting</h3>
+<table>
+<thead>
+<tr>
+<th>Client observation</th>
+<th>Appropriate next step</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Submission timed out</td>
+<td>Recover receipts by event ID or resume the saved request.</td>
+</tr>
+<tr>
+<td>Quorum acknowledgment</td>
+<td>Keep the proof and wait for each final decision.</td>
+</tr>
+<tr>
+<td>Accepted at sequence <em>k</em></td>
+<td>Record the proof and apply the effect once, using an idempotent consumer.</td>
+</tr>
+<tr>
+<td>Version conflict</td>
+<td>Read current state and sign a fresh event if a retry is warranted.</td>
+</tr>
+<tr>
+<td>Duplicate command</td>
+<td>Reconcile with the earlier accepted command before acting.</td>
+</tr>
+</tbody>
+</table>
+<p>The client can report a completely verified submission even when some events were rejected. Consumers must inspect each decision.</p></article><footer><a href="#cover">Contents</a><span>0.11.0 candidate · 3fbee4b</span><b>04 / 09</b></footer></section><section id="s04" class="sheet"><header><a href="#cover" class="brand"><svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor">
+<path d="M1 9 16 1 31 9 16 17Z M1 16 5 14 16 20 27 14 31 16 16 24Z M1 23 5 21 16 27 27 21 31 23 16 31Z"></path>
+</svg> StateSet <small>Sequencer</small></a>
+    <div class="ref">Technical whitepaper</div></header><article style="--size: 16.5px;"><span class="label">Section 04</span><h2>Six events, four stream positions</h2><p>We submitted six signed updates to <code>order-123</code> on a fresh four-voter network. They came from one authorized test agent and shared one empty stream. All six appeared in block 1. The table follows the certified block positions. Letters abbreviate command UUIDs.</p>
+<table>
+<thead>
+<tr>
+<th align="right">Index</th>
+<th>Command</th>
+<th align="right">Base</th>
+<th>Certified decision</th>
+<th align="right">Version after</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="right">0</td>
+<td>A</td>
+<td align="right">0</td>
+<td>Accepted, sequence 1</td>
+<td align="right">1</td>
+</tr>
+<tr>
+<td align="right">1</td>
+<td>B</td>
+<td align="right">0</td>
+<td>Conflict, actual 1</td>
+<td align="right">1</td>
+</tr>
+<tr>
+<td align="right">2</td>
+<td>C</td>
+<td align="right">1</td>
+<td>Accepted, sequence 2</td>
+<td align="right">2</td>
+</tr>
+<tr>
+<td align="right">3</td>
+<td>A</td>
+<td align="right">2</td>
+<td>Duplicate command</td>
+<td align="right">2</td>
+</tr>
+<tr>
+<td align="right">4</td>
+<td>D</td>
+<td align="right">2</td>
+<td>Accepted, sequence 3</td>
+<td align="right">3</td>
+</tr>
+<tr>
+<td align="right">5</td>
+<td>E</td>
+<td align="right">3</td>
+<td>Accepted, sequence 4</td>
+<td align="right">4</td>
+</tr>
+</tbody>
+</table>
+<p>The submission at index 3 has a fresh event ID and the correct base version. It reuses command A, so it cannot apply the same intent twice. The event at index 4 can still use version 2. Had every decision consumed a sequence number, a consumer reading the accepted stream would find unexplained gaps.</p>
+<h3>Two records of the same block</h3>
+<p>The <strong>decision tree</strong> has six real leaves, padded to eight. An agent can prove a conflict without obtaining a position in the accepted stream. The <strong>stream tree</strong> has four leaves and commits to accepted events in sequence order. A verifier must choose the tree that answers its question.</p>
+<h3>A batch boundary matters</h3>
+<p>The standalone API filters repeated command IDs within one batch before it tests base versions. A validator block evaluates commands in order and reserves an ID only on acceptance. If a stale attempt and a corrected attempt share a command, the latter can succeed within that block. Send a corrected attempt in a separate request after resolving the earlier decision.</p>
+<p>The <a href="example/request.json">worked example</a> includes a public committee, the signed request, an acknowledgment and six receipt proofs. The yellow paper reproduces the committed hashes.</p></article><footer><a href="#cover">Contents</a><span>0.11.0 candidate · 3fbee4b</span><b>05 / 09</b></footer></section><section id="s05" class="sheet"><header><a href="#cover" class="brand"><svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor">
+<path d="M1 9 16 1 31 9 16 17Z M1 16 5 14 16 20 27 14 31 16 16 24Z M1 23 5 21 16 27 27 21 31 23 16 31Z"></path>
+</svg> StateSet <small>Sequencer</small></a>
+    <div class="ref">Technical whitepaper</div></header><article style="--size: 16.75px;"><span class="label">Section 05</span><h2>Who must be trusted?</h2><p>Consider a merchant, a fulfillment partner, a marketplace and an independent operator running one voter each. This is an illustrative governance arrangement. Each controls a different machine, identity, database and voting share. Each knows how the original committee was authorized. A single administrator holding every credential would undermine this separation.</p>
+<h3>The fault budget</h3>
+<p>The <a href="https://eprint.iacr.org/2023/463.pdf">Simplex protocol</a> provides the consensus model. The StateSet integration uses <a href="https://docs.rs/commonware-consensus/latest/commonware_consensus/simplex/index.html">Commonware Simplex</a> and a threshold BLS group key. With four voters and at most one Byzantine voter, a three-vote quorum includes at least two honest voters. Two such quorums overlap in at least two identities, including an honest identity. The protocol's voting rules and durable vote records determine what that identity may sign across views.</p>
+<table>
+<thead>
+<tr>
+<th>Connected voters</th>
+<th>Expected behavior under the fault assumptions</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Four</td>
+<td>A quorum can form despite one faulty participant.</td>
+</tr>
+<tr>
+<td>Three</td>
+<td>Progress is possible when all three participate and communication stabilizes.</td>
+</tr>
+<tr>
+<td>Two plus two</td>
+<td>Neither side can gather three votes for new finality.</td>
+</tr>
+</tbody>
+</table>
+<p>A timeout can cause a change of leader. It never permits a smaller quorum. A network can preserve agreement while failing to make useful progress. No fixed completion time follows from the fault bound.</p>
+<h3>Identity, membership and recovery</h3>
+<p>Genesis fixes the initial roster and agent grants. A distributed ceremony establishes the group key. In rotating networks, certified transitions can move voting seats and refresh shares while preserving that key. Verifiers need the actual certified roster to check admission signatures for a later epoch. An unsuccessful reshare can leave the previous voters in place.</p>
+<p>The database records what the node applied. The voting journal records what it signed. A certified archive can help restore the former. Losing the latter requires a separate signer recovery decision. If the journal is permanently lost, retire the identity and use the governed replacement process where available.</p></article><footer><a href="#cover">Contents</a><span>0.11.0 candidate · 3fbee4b</span><b>06 / 09</b></footer></section><section id="s06" class="sheet"><header><a href="#cover" class="brand"><svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor">
+<path d="M1 9 16 1 31 9 16 17Z M1 16 5 14 16 20 27 14 31 16 16 24Z M1 23 5 21 16 27 27 21 31 23 16 31Z"></path>
+</svg> StateSet <small>Sequencer</small></a>
+    <div class="ref">Technical whitepaper</div></header><article style="--size: 17px;"><span class="label">Section 06</span><h2>What the evidence can establish</h2><p>An auditor starts with an authenticated trust root and the exact signed event. A convenient rule is to write down the claim before selecting the artifact.</p>
+<table>
+<thead>
+<tr>
+<th>Claim</th>
+<th>Evidence and remaining dependency</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>An agent authorized the signed fields</td>
+<td>Verify the payload commitment and agent signature against the applicable grant. Key custody and grant issuance still matter.</td>
+</tr>
+<tr>
+<td>An operator assigned position <em>k</em></td>
+<td>Check the standalone receipt signature with the correct operator key and version. Detecting other histories requires another observation.</td>
+</tr>
+<tr>
+<td>The committee decided an outcome</td>
+<td>Recompute the event digest and decision leaf, check its Merkle path and verify the linked headers and finality certificate.</td>
+</tr>
+<tr>
+<td>A stream advanced through a range</td>
+<td>Recompute accepted leaves, sequence bounds and the chained stream root. Authenticate the update in the finalized history.</td>
+</tr>
+<tr>
+<td>A commitment reached a registry</td>
+<td>Check the intended chain, contract, stored value and confirmation policy. A local transaction record alone is insufficient.</td>
+</tr>
+</tbody>
+</table>
+<h3>Confidential events</h3>
+<p>An encrypted envelope exposes routing and event metadata. Validators can check that ciphertext, recipients and signed fields agree without reading the business payload. A recipient with decryption material can check the opening against the signed plaintext commitment. A verifier who cannot decrypt the payload cannot infer that its contents satisfy a business policy.</p>
+<h3>Optional downstream proofs</h3>
+<p>The optional STARK worker handles supported accepted plaintext events with an amount. A verifier checks the chosen policy, amount opening and proof against the accepted event. A failing policy leaves the original sequencing decision intact. Protect exported openings because they can reveal information about predictable amounts.</p>
+<p>A separate relay checks the committee proof before sending a batch to SetRegistry. The contract relies on the authorized submitter. Independent chain checks remain necessary. No event receipt by itself proves that a payment settled, that all submitted events were included, or that the sender described reality accurately.</p></article><footer><a href="#cover">Contents</a><span>0.11.0 candidate · 3fbee4b</span><b>07 / 09</b></footer></section><section id="s07" class="sheet"><header><a href="#cover" class="brand"><svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor">
+<path d="M1 9 16 1 31 9 16 17Z M1 16 5 14 16 20 27 14 31 16 16 24Z M1 23 5 21 16 27 27 21 31 23 16 31Z"></path>
+</svg> StateSet <small>Sequencer</small></a>
+    <div class="ref">Technical whitepaper</div></header><article style="--size: 15px;"><span class="label">Section 07</span><h2>When a ready voter is still waiting</h2><p>A rejoining voter can reach the last verified height while the whole committee has stopped advancing. In a local experiment on the candidate, voter 3 reported ready after <strong>3.09 seconds</strong> with standard peer settings. The 95th percentile of recovery batch latency was <strong>15.63 seconds</strong>. These clocks measure different things.</p>
+<figure><svg role="img" aria-label="Figure 2. Highest observed committed height minus the last verified height before restart, in blocks. Time starts at the restart request. Each trial has its own baseline." viewBox="0 0 670 189"><path d="M44 163.0H643" stroke="var(--rule)"></path><text x="33" y="168.0" text-anchor="end">0</text><path d="M44 132.75H643" stroke="var(--rule)"></path><text x="33" y="137.75" text-anchor="end">25</text><path d="M44 102.5H643" stroke="var(--rule)"></path><text x="33" y="107.5" text-anchor="end">50</text><path d="M44 72.25H643" stroke="var(--rule)"></path><text x="33" y="77.25" text-anchor="end">75</text><path d="M44 42.0H643" stroke="var(--rule)"></path><text x="33" y="47.0" text-anchor="end">100</text><text x="44.0" y="183" text-anchor="middle">0 s</text><text x="193.75" y="183" text-anchor="middle">5 s</text><text x="343.5" y="183" text-anchor="middle">10 s</text><text x="493.25" y="183" text-anchor="middle">15 s</text><text x="643.0" y="183" text-anchor="middle">20 s</text><polyline stroke="#1553a8" stroke-width="3" fill="none" points="58.22,160.58 73.83,156.95 89.52,153.32 105.09,152.11 120.87,152.11 136.43,152.11 152.11,152.11 167.66,152.11 183.20,152.11 198.77,152.11 214.41,152.11 229.96,152.11 245.45,152.11 260.90,152.11 276.58,152.11 292.08,152.11 307.72,152.11 323.37,152.11 338.84,152.11 354.37,152.11 369.79,152.11 385.27,152.11 400.74,152.11 416.33,152.11 432.00,152.11 447.59,152.11 463.17,152.11 478.83,152.11 494.35,152.11 509.83,152.11 525.38,152.11 540.87,152.11 556.34,152.11 571.82,152.11 588.38,150.90 604.13,149.69 619.78,147.27 635.73,143.64"></polyline><path d="M350 14h20" stroke="#1553a8" stroke-width="3"></path><text x="378" y="18" fill="#1553a8">Standard</text><polyline stroke="#007965" stroke-width="3" fill="none" points="56.72,160.58 72.29,156.95 88.39,154.53 104.10,150.90 119.57,147.27 135.21,144.85 150.78,141.22 166.34,138.80 182.16,135.17 197.75,131.54 213.42,129.12 229.02,125.49 244.82,123.07 260.59,119.44 276.08,115.81 291.82,113.39 307.45,109.76 323.02,106.13 338.58,103.71 354.08,100.08 369.71,97.66 385.24,94.03 400.79,90.40 416.26,87.98 431.81,84.35 447.43,81.93 462.99,78.30 478.70,74.67 494.25,72.25 509.85,68.62 525.57,66.20 541.13,62.57 556.82,58.94 572.47,56.52 588.03,52.89 603.49,49.26 618.99,46.84 634.57,43.21"></polyline><path d="M472 14h20" stroke="#007965" stroke-width="3"></path><text x="500" y="18" fill="#007965">Directed-responsive</text></svg><figcaption>Figure 2. Highest observed committed height minus the last verified height before restart, in blocks. Time starts at the restart request. Each trial has its own baseline.</figcaption></figure>
+
+<table>
+<thead>
+<tr>
+<th>Measurement</th>
+<th align="right">Standard</th>
+<th align="right">Directed-responsive</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Verified receipts across all replicas per run</td>
+<td align="right">3,600</td>
+<td align="right">3,600</td>
+</tr>
+<tr>
+<td>Fresh events verified during the outage</td>
+<td align="right">1,176</td>
+<td align="right">1,176</td>
+</tr>
+<tr>
+<td>Restart to readiness at the target height</td>
+<td align="right">3.09 s</td>
+<td align="right">2.01 s</td>
+</tr>
+<tr>
+<td>Outage batch p95</td>
+<td align="right">3.93 s</td>
+<td align="right">3.55 s</td>
+</tr>
+<tr>
+<td>Recovery batch p95</td>
+<td align="right">15.63 s</td>
+<td align="right">0.33 s</td>
+</tr>
+<tr>
+<td>Longest outage verification gap</td>
+<td align="right">4.64 s</td>
+<td align="right">4.41 s</td>
+</tr>
+</tbody>
+</table>
+<p>On standard settings the replicas remained at height 225 while the pending count reached 192. The slowest batch spent 16.31 seconds looking up receipts. The eventual agreement of all four replicas would have hidden that stall if the experiment had measured only final database contents.</p>
+<p>The two runs used the same executable and WAN timers, fresh committees, one Linux host and emulated regional peer delay. Directed-responsive assigns one dialer per pair and retries sooner. Each run scheduled five batches of twelve events per second for three 20-second phases. Latency runs from scheduled submission to verified completion. The outage count includes only work started and verified during the outage.</p>
+<p>Both runs missed illustrative targets of two seconds for outage p95 and three seconds between verifications. One trial per setting cannot isolate the effect of dialing policy, leadership or host load. Keep standard settings as the baseline and repeat across independent hosts.</p></article><footer><a href="#cover">Contents</a><span>0.11.0 candidate · 3fbee4b</span><b>08 / 09</b></footer></section><section id="s08" class="sheet"><header><a href="#cover" class="brand"><svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor">
+<path d="M1 9 16 1 31 9 16 17Z M1 16 5 14 16 20 27 14 31 16 16 24Z M1 23 5 21 16 27 27 21 31 23 16 31Z"></path>
+</svg> StateSet <small>Sequencer</small></a>
+    <div class="ref">Technical whitepaper</div></header><article style="--size: 16.5px;"><span class="label">Section 08</span><h2>Deployment decisions and evidence</h2><p>Use the standard service when one administrative domain can operate the ordering database and clients can trust its receipt key. Evaluate the validator deployment when participants need to verify a shared decision without relying on one database operator. That benefit requires independent administration, a credible genesis ceremony and a plan for losing a signer.</p>
+<h3>Before production use</h3>
+<ol>
+<li><strong>Define a client completion rule.</strong> Distinguish acceptance, conflict, duplicate intent and unknown status. Persist proofs beside the business record. Make downstream effects idempotent.</li>
+<li><strong>Measure availability at the client.</strong> Monitor verified latency, gaps in finality, queue growth and height advancement. Test each voter outage, both sides of a partition and repeated recovery under expected peak traffic.</li>
+<li><strong>Rehearse restoration.</strong> Restore a replacement database from certified history. Separately demonstrate safe voter replacement after permanent journal loss. Test independent administrators and failure domains.</li>
+<li><strong>Resolve release blockers.</strong> The 14 December 2026 dependency audit still flagged <code>crypto-bigint</code>, <code>curve25519-dalek</code> and <code>libsqlite3-sys</code>. Review the dependency paths, rerun the audit and qualify the resulting binaries.</li>
+</ol>
+<h3>How to reproduce the evidence</h3>
+<p>The <a href="yellowpaper.md">yellow paper</a> specifies the byte conventions and transition rules. Its <a href="example/check_example.py">offline example</a> replays the six decisions. The accompanying <a href="measurements/README.md">measurement notes</a> identify the executable and include the original trial reports. The trial uses synthetic orders and simulated links. It establishes behavior in this experiment and supplies no production throughput guarantee.</p>
+<p>The implementation basis is the StateSet Sequencer repository at commit <code>3fbee4b8892f4cf76100c7eb7819fd1ac10d9bab</code>. Consult <a href="../../COMMONWARE.md">the validator guide</a> for operating procedures, <a href="../../SEQUENCER_READINESS.md">the readiness checklist</a> for limitations and <a href="../../COMMONWARE_SSH_BENCHMARK.md">the benchmark guide</a> for experimental controls.</p>
+<blockquote>
+<p>For an integration, the decisive question is which evidence the next actor needs before releasing goods, changing a balance or issuing another command.</p>
+</blockquote></article><footer><a href="#cover">Contents</a><span>0.11.0 candidate · 3fbee4b</span><b>09 / 09</b></footer></section></main></body></html>

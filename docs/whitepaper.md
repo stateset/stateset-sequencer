@@ -2,6 +2,9 @@
 
 **Version 0.2.5 | March 2026**
 
+> Historical edition. See the [0.11.0 candidate whitepaper](papers/0.11.0/whitepaper.md)
+> for the current PostgreSQL and Commonware execution paths.
+
 ---
 
 ## Abstract

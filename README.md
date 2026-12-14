@@ -12,6 +12,12 @@ suite against PostgreSQL, `cargo audit` and `cargo deny` on every push.
 
 Verifiable Event Sync (VES) v1.0 service for deterministic event ordering, state projection, cryptographic commitments, and zero-knowledge compliance proofs.
 
+Read the **0.11.0 candidate** [technical whitepaper](docs/papers/0.11.0/whitepaper.md)
+for the architecture and measured recovery behavior, or the
+[protocol yellow paper](docs/papers/0.11.0/yellowpaper.md) for byte encodings,
+execution rules and receipt verification. The [publication directory](docs/papers/0.11.0/)
+includes both PDFs, an offline verification example and the underlying trial data.
+
 For a permissioned network with independent validator databases, see the
 [Commonware Simplex devnet](docs/COMMONWARE.md). The opt-in `ves-validator`
 binary sequences signed VES v2 events and issues verifiable threshold BLS
