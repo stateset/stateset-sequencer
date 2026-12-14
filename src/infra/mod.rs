@@ -12,7 +12,7 @@
 //! - Audit logging (admin operations)
 //! - Dead letter queue (failed projections)
 
-mod anchor_worker;
+pub(crate) mod anchor_worker;
 mod audit;
 mod batch;
 mod cache;
@@ -28,14 +28,14 @@ mod pool_monitor;
 pub mod postgres;
 mod projection_worker;
 #[cfg(feature = "stark")]
-mod proof_worker;
+pub(crate) mod proof_worker;
 mod retry;
 mod schema_validation;
 mod secrets;
 mod settlement_worker;
 pub mod sqlite;
 mod traits;
-mod ves_commitment;
+pub(crate) mod ves_commitment;
 mod ves_compliance;
 mod ves_validity;
 mod x402_batch_worker;

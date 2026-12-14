@@ -1,41 +1,148 @@
 # StateSet Sequencer
 
+[![CI](https://github.com/stateset/stateset-sequencer/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/stateset/stateset-sequencer/actions/workflows/ci.yml)
 ![Rust](https://img.shields.io/badge/rust-1.90%2B-orange.svg)
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
-![codecov](https://codecov.io/gh/stateset/stateset-sequencer/branch/master/graph/badge.svg)
 
-**Minimum supported Rust version: 1.90**, declared as `rust-version` in
-`Cargo.toml` and enforced by a CI job that builds the default feature set on
-exactly that toolchain. The floor is set by the `ves-stark-*` crates, which
-require 1.90. CI also runs `cargo fmt`, `clippy -D warnings`, the full test
-suite against PostgreSQL, `cargo audit` and `cargo deny` on every push.
+StateSet Sequencer puts signed commerce events in order and gives callers
+receipts they can verify. Each tenant and store has its own sequence. Agents
+can retry a request, check which update succeeded and rebuild state from the
+event history using Verifiable Event Sync (VES).
 
-Verifiable Event Sync (VES) v1.0 service for deterministic event ordering, state projection, cryptographic commitments, and zero-knowledge compliance proofs.
+Suppose an address change and a shipment request both require order version 7.
+The first accepted update advances the order to version 8. The other caller
+gets a version conflict and can read the new state before trying again.
 
-## Overview
+[Run the server](#run-the-postgresql-server) · [Try four validators](#run-four-commonware-validators) · [Verify a receipt](#check-the-six-event-example) · [Use an SDK](#ai-agent-sdks-and-mcp) · [API reference](docs/openapi.yaml)
 
-The StateSet Sequencer is the **central truth clock** for distributed commerce systems, bridging AI agents with cryptographically verifiable infrastructure. It implements the complete VES v1.0 protocol specification.
+## Choose a sequencing mode
 
-### Key Features
+| Consideration | PostgreSQL server (default) | Commonware Simplex (opt-in development network) |
+| --- | --- | --- |
+| When to use it | One operator runs the service, possibly with several API replicas | Several operators need to agree on the same history |
+| Binary | `stateset-sequencer` | `ves-validator` |
+| Interface | REST and gRPC, including VES ingestion | Signed VES v2 events through the [validator client](docs/COMMONWARE.md#submit-and-resume-with-the-client) or HTTP |
+| Who establishes order | A transaction in one shared PostgreSQL database | A permissioned committee finalizes linked blocks. Each voter has its own journal and database |
+| Evidence | A stream sequence, an operator signature when configured and a Merkle proof once batched | A decision and inclusion proof under the committee's threshold BLS key |
+| Toolchain | Rust 1.90 minimum | CI uses Rust 1.99.0 for Commonware |
 
-- **Deterministic Event Ordering**: Monotonic sequence numbers per (tenant, store) pair
-- **Idempotent Ingestion**: Retries with the same event_id return the original receipt; command_id can deduplicate an intent
-- **Cryptographic Commitments**: Merkle trees with domain-separated hashing for audit trails
-- **Agent Signatures**: Ed25519 signature verification for event authenticity
-- **STARK Compliance Proofs**: Zero-knowledge proofs for regulatory compliance
-- **On-Chain Anchoring**: Ethereum L2 commitment anchoring for trustless verification
-- **Offline-First**: SQLite outbox pattern for local CLI agents
-- **Payload Encryption**: AES-GCM encryption at rest with key rotation support
-- **Schema Validation**: JSON Schema validation for event payloads
-- **x402 Payments**: Payment intents, nonce-replay protection, Merkle-batched
-  settlement, and HTTP `402 Payment Required` gating for metered routes
-- **Autonomous Settlement**: Optional worker that settles committed payment
-  batches on-chain via the `SetPaymentBatch` contract
-- **Distributed / HA**: Multiple nodes may run against one database; singleton
-  workers (anchoring, batching, settlement) are leader-elected through
-  PostgreSQL advisory locks with automatic failover
+The default server works without a blockchain. The validator network uses
+a permissioned chain of blocks. In a four-voter committee, three votes can
+finalize a block under the [Simplex assumptions](docs/COMMONWARE.md). A 2–2
+split stops finalization until a quorum can communicate again. Keep the two
+modes' databases separate. Only the validator may write its projection.
 
-## Architecture
+**A quorum acknowledgment means the committee replicated a request.**
+Wait for a verified final receipt and inspect its decision before acting.
+An event can be finalized with a rejection. Compliance proofs, payments
+and optional Ethereum L2 anchoring each have separate confirmation steps.
+
+### Read the 0.11.0 papers
+
+- The [technical whitepaper](docs/papers/0.11.0/whitepaper.md) ([PDF](docs/papers/0.11.0/whitepaper.pdf)) covers trust, client behavior and recovery measurements.
+- The [protocol yellow paper](docs/papers/0.11.0/yellowpaper.md) ([PDF](docs/papers/0.11.0/yellowpaper.pdf)) specifies encodings, decision rules and proof verification.
+- The [measurement archive](docs/papers/0.11.0/measurements/README.md) records two single-host trials. Each produced 3,600 receipts with agreement across all four replicas. Both exceeded the example outage latency target. See the [readiness checklist](docs/SEQUENCER_READINESS.md) for deployment checks and the dependency audit.
+
+## Quick start
+
+Run the commands from the repository root. The local examples use disposable
+credentials and data.
+
+### Check the six-event example
+
+With Python 3.8 or newer, replay a saved block without starting a database
+or downloading dependencies.
+
+```sh
+python3 docs/papers/0.11.0/example/check_example.py
+```
+
+The script recomputes the decisions and hashes against the published
+[vectors](docs/papers/0.11.0/example/vectors.json). Expect four acceptances,
+one version conflict and one duplicate command. To check the signatures
+and finality certificate too, use the validator command below.
+
+### Run the PostgreSQL server
+
+For a local installation with Docker Compose, keep the checkout directory
+named `stateset-sequencer` so the Docker build context resolves correctly.
+Compose binds both services to loopback and uses public development keys.
+Use a fresh local database for this example.
+
+```sh
+docker compose up -d --build --wait
+curl -fsS http://localhost:8080/health
+curl -fsS http://localhost:8080/ready
+curl -fsS -H 'Authorization: ApiKey ss_dev_admin_key' \
+  'http://localhost:8080/api/v1/ves/head?tenant_id=00000000-0000-0000-0000-000000000001&store_id=00000000-0000-0000-0000-000000000002'
+```
+
+On an empty stream the last command returns `{"head_sequence":0}`.
+
+To run the server from source instead, install Rust, OpenSSL and `protoc`.
+Start only PostgreSQL with Compose or use a local database you control.
+Migrations run at startup. Generate these keys once per disposable database.
+Keep the same encryption and signing keys when restarting.
+
+```sh
+docker compose up -d --wait postgres
+export DATABASE_URL="postgres://sequencer:sequencer@127.0.0.1:5433/stateset_sequencer"
+export HOST=127.0.0.1 ALLOW_INSECURE_LOCAL_DB=true
+export BOOTSTRAP_ADMIN_API_KEY="ss_$(openssl rand -hex 32)"
+export PAYLOAD_ENCRYPTION_KEY="0x$(openssl rand -hex 32)"
+export VES_SEQUENCER_SIGNING_KEY="0x$(openssl rand -hex 32)"
+cargo run --locked --bin stateset-sequencer
+```
+
+Use a second terminal to check `/health` and `/ready`. For authenticated
+calls use the generated key in place of the Compose key. The server saves
+its hash in PostgreSQL, so removing the bootstrap variable alone leaves
+the key active. The [configuration guide](docs/CONFIGURATION.md) covers
+secret files, production receipt signing,
+database TLS and authentication. See the [admin CLI](#admin-cli) for migrations
+and state-root backfills.
+
+### Run four Commonware validators
+
+Install Rust 1.99.0, `protoc`, Python 3 and the PostgreSQL server and client
+tools. Run as a non-root user with `pg_config` on your path. The launcher
+creates a temporary cluster with a separate database for each voter.
+
+```sh
+cargo +1.99.0 build --locked --features commonware --bin ves-validator
+python3 docs/papers/0.11.0/example/check_example.py --validator target/debug/ves-validator
+python3 scripts/test_commonware.py --serve
+```
+
+The second command verifies the saved example using its test committee.
+The last starts a fresh network and prints commands to submit a signed
+event and verify its receipt in another terminal. Press Ctrl+C to discard
+the network. Use the public committee file from your own genesis when
+verifying live events.
+
+### Validator guides
+
+| Task | Where to start |
+| --- | --- |
+| Submit events | [Submit and resume](docs/COMMONWARE.md#submit-and-resume-with-the-client), [pipeline independent requests](docs/COMMONWARE.md#pipeline-independent-submissions), [retry across epochs](docs/COMMONWARE.md#retry-across-committee-changes) |
+| Secure a deployment | [Private hosts and mutual TLS](docs/COMMONWARE_PRIVATE_NETWORK.md), [API roles](docs/COMMONWARE.md#restrict-the-local-api), [epoch secrets](docs/COMMONWARE.md#protect-and-retire-epoch-secrets) |
+| Change membership | [Committee rotation](docs/COMMONWARE.md#live-committee-rotation), [validator replacement](docs/COMMONWARE.md#replace-a-validator-after-genesis), [permanent loss drill](docs/COMMONWARE.md#replace-a-voter-after-losing-its-state) |
+| Recover state | [Share backups](docs/COMMONWARE.md#back-up-and-recover-a-validator-share), [restart and database recovery](docs/COMMONWARE.md#restart-and-database-recovery), [certified archive](docs/COMMONWARE.md#start-an-observer-from-a-certified-archive), [pruning](docs/COMMONWARE.md#prune-archived-block-bodies) |
+| Measure fault tolerance | [Monitoring](docs/COMMONWARE.md#monitor-finality), [Byzantine simulations](docs/COMMONWARE.md#simulate-byzantine-votes), [partitions](docs/COMMONWARE.md#test-network-partitions), [timing profiles](docs/COMMONWARE.md#choose-simplex-timeouts) |
+| Test under load | [Sustained load](docs/SEQUENCER_READINESS.md#exercise-sustained-load-and-overload), [network emulation](docs/COMMONWARE_PRIVATE_NETWORK.md#emulate-peer-delay-and-packet-loss), [four-host benchmark](docs/COMMONWARE_SSH_BENCHMARK.md), [outage tests](docs/COMMONWARE_SSH_BENCHMARK.md#keep-traffic-running-through-a-voter-outage) |
+
+## Server architecture
+
+The default server authenticates each agent and checks its permissions,
+signature and payload. A PostgreSQL transaction serializes writes to the
+stream and records accepted events. A retried event ID identifies the same
+attempt. An optional command ID prevents a successful intent from being
+applied twice. Consumers can resume reads from durable cursors.
+
+Multiple API replicas can share one database. PostgreSQL advisory locks
+select a single worker for tasks such as batching and settlement. Optional
+workers can anchor commitments on an L2 or settle x402 payment batches.
+Local agents can buffer outgoing events in a SQLite outbox.
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
@@ -62,88 +169,26 @@ The StateSet Sequencer is the **central truth clock** for distributed commerce s
            └───────────────┘               └───────────────┘
 ```
 
-### Data Flow
+## Cargo features
 
-```
-CLI Agent / AI Agent                 Sequencer                     PostgreSQL
-       │                                │                              │
-       │── POST /ves/events/ingest ────▶│                              │
-       │   (signed event envelope)      │                              │
-       │                                │── Verify Ed25519 signature ──│
-       │                                │── SELECT FOR UPDATE ────────▶│
-       │                                │   (atomic sequence assign)   │
-       │                                │── INSERT ves_event ─────────▶│
-       │                                │                              │
-       │◀── IngestReceipt ─────────────│                              │
-       │    (sequence #, signed receipt)│                              │
-```
-
-## Quick Start
-
-### Using Docker Compose
-
-```bash
-# Start the sequencer and PostgreSQL
-docker-compose up -d
-
-# Check health
-curl http://localhost:8080/health
-
-# Check readiness (verifies database connectivity)
-curl http://localhost:8080/ready
-
-# Example: Get head sequence (with bootstrap admin key)
-curl -H "Authorization: ApiKey dev_admin_key" \
-  "http://localhost:8080/api/v1/ves/head?tenant_id=<uuid>&store_id=<uuid>"
-```
-
-### Local Development
-
-```bash
-# Build the project
-cargo build
-
-# Set required environment variables
-export DATABASE_URL="postgres://sequencer:sequencer@localhost:5433/stateset_sequencer"
-export BOOTSTRAP_ADMIN_API_KEY="dev_admin_key"
-export ALLOW_INSECURE_LOCAL_DB=true
-
-# Run the server (migrations run automatically)
-cargo run
-
-# Or run migrations manually
-cargo run --bin stateset-sequencer-admin -- migrate
-
-# Backfill VES state roots (if upgrading from older versions)
-cargo run --bin stateset-sequencer-admin -- backfill-ves-state-roots
-```
-
-### Cargo features
-
-The default build enables `full`. Notable feature flags:
+The default `full` feature enables `pqc` and `stark`. Building the validator
+requires an explicit feature selection. See the [release guide](docs/RELEASING.md)
+for the standalone validator build, which omits both default features.
 
 | Feature | Enables |
-|---------|---------|
-| `pqc` | Post-quantum crypto (ML-DSA-65, ML-KEM-768) |
-| `stark` | STARK validity/compliance proof verification |
-| `integration` | Test-only modules that need a live database |
+| --- | --- |
+| `pqc` | ML-DSA-65 signatures and ML-KEM-768 key encapsulation |
+| `stark` | STARK validity and compliance proof verification |
+| `commonware` | Simplex consensus and the `ves-validator` binary for signed VES v2 events |
+| `commonware-simulation` | Commonware and the mock actors for Byzantine vote tests |
+| `integration` | Test modules that need a database or another service |
 
-gRPC, OpenTelemetry, L2 anchoring, JSON Schema validation and the SQLite outbox
-are **always compiled in** and are not behind feature flags. They were once
-listed as flags, but each was an empty feature that gated no code, so turning
-one "off" changed nothing about the resulting binary. They were removed rather
-than left as no-ops.
+The server always includes gRPC, OpenTelemetry, L2 anchoring, JSON Schema
+validation and the SQLite outbox. To build the server with PQC and omit
+the STARK proof endpoints, run
 
-**The `stark` feature** depends on the `ves-stark-*` crates in the separate
-[`stateset-starks`](https://github.com/stateset/stateset-starks) repository. They are
-**pinned git dependencies that cargo fetches only when the feature is on**, so no
-local checkout is needed for anything else.
-
-To build/test the core sequencer **without** the STARK proof endpoints (the proof
-endpoints are simply not mounted):
-
-```bash
-cargo build --no-default-features --features pqc
+```sh
+cargo build --locked --no-default-features --features pqc --bin stateset-sequencer
 ```
 
 ### Upgrading the STARK dependency
@@ -156,7 +201,7 @@ asserts the two pins match.
 
 Tracking its default branch instead would mean every upstream commit silently
 invalidated `Cargo.lock` and turned every `--locked` CI job red, with no change
-in this repository. Upgrade deliberately, in a single commit:
+in this repository. Update all three references in a single commit.
 
 ```bash
 # 1. Move the `rev` pins in Cargo.toml to the commit you want
@@ -170,18 +215,14 @@ cargo update -p ves-stark-prover -p ves-stark-verifier \
 cargo test --locked --all-targets
 ```
 
-> **CI note:** cargo fetches the `ves-stark-*` crates itself from the public
-> [`stateset/stateset-starks`](https://github.com/stateset/stateset-starks)
-> repository at the pinned commit. No checkout step and no secret is required.
-> The lint/test/coverage jobs build with the core feature set (no `stark`), so
-> they neither fetch nor compile the STARK crates.
+Cargo fetches the pinned public dependency directly. The core lint, test
+and coverage jobs compile with `pqc`, and the STARK job tests the full server.
 
 ## AI Agent SDKs and MCP
 
-The Node.js and Python agent SDKs create correctly canonicalized and signed VES events,
-performs idempotent retries, reads entity history, follows sequence cursors, and
-retrieves inclusion proofs. It also exports OpenAI-compatible function tools and
-a policy-constrained MCP stdio server. See [AI agent integration](docs/AGENT_INTEGRATION.md)
+The Node.js and Python SDKs sign VES events, retry submissions idempotently,
+read entity history, follow sequence cursors and retrieve inclusion proofs.
+See [AI agent integration](docs/AGENT_INTEGRATION.md)
 and the [Node SDK guide](cli/README.md) or [Python SDK guide](sdk/python/README.md).
 Maintainers should complete the one-time trusted-publisher setup in the
 [release guide](docs/RELEASING.md) before the first registry release.
@@ -191,7 +232,10 @@ context. Local validation hooks run before signing, while authoritative
 per-agent allowlists, optimistic-concurrency requirements, and payload limits
 are enforced again by the sequencer.
 
-## API Endpoints
+## API endpoints
+
+The routes below belong to the default server. For the validator API,
+see [Submit and verify](docs/COMMONWARE.md#submit-and-verify).
 
 ### VES Event Ingestion
 
@@ -225,9 +269,9 @@ Content-Type: application/json
   ]
 }
 ```
-Note: `events` must contain at least one event.
+`events` must contain at least one event. With receipt signing enabled,
+a successful response includes the sequencer signature.
 
-**Response:**
 ```json
 {
   "eventsAccepted": 1,
@@ -414,15 +458,17 @@ GET /metrics    # Prometheus metrics
 
 ## Configuration
 
-The essentials for a local boot:
+The server reads these settings at startup.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `DATABASE_URL` | (required) | PostgreSQL connection string |
 | `PORT` | `8080` | HTTP listen port |
-| `BOOTSTRAP_ADMIN_API_KEY` | (unset) | Admin API key for bootstrap/dev |
+| `BOOTSTRAP_ADMIN_API_KEY` | (unset) | Initial admin API key with the `ss_` prefix |
 | `AUTH_MODE` | `required` | `required` or `disabled` (needs `ALLOW_AUTH_DISABLED=true`) |
 | `PAYLOAD_ENCRYPTION_MODE` | `required` | `disabled`, `optional`, or `required` |
+| `PAYLOAD_ENCRYPTION_KEY` | (unset) | 32-byte key for single-key encryption at rest |
+| `VES_SEQUENCER_SIGNING_KEY` | (unset) | Ed25519 receipt signing key, required in production |
 | `RUST_LOG` | `info` | Log level filter |
 
 Everything else — database pool tuning, caching, authentication, client-IP /
@@ -438,7 +484,9 @@ stateset-sequencer/
 ├── src/
 │   ├── main.rs                 # Binary entry point
 │   ├── lib.rs                  # Library exports
-│   ├── server.rs               # HTTP server bootstrap
+│   ├── server/                 # HTTP server bootstrap and configuration
+│   ├── bin/validator.rs        # Opt-in ves-validator executable
+│   ├── consensus/              # Simplex, execution, receipts and recovery
 │   ├── anchor.rs               # On-chain anchoring service
 │   ├── settlement.rs           # On-chain x402 batch settlement
 │   ├── migrations.rs           # Migration runner
@@ -500,7 +548,7 @@ stateset-sequencer/
 │   ├── projection/             # Event projection
 │   │   ├── runner.rs           # Projection runner
 │   │   └── handlers.rs         # Domain-specific handlers
-│   ├── grpc/                   # gRPC service (optional)
+│   ├── grpc/                   # gRPC service
 │   ├── proto/                  # Protocol buffer definitions
 │   └── metrics/                # Observability
 ├── migrations/
@@ -510,7 +558,9 @@ stateset-sequencer/
 ├── benches/                    # Performance benchmarks
 ├── contracts/                  # Smart contracts (Ethereum L2)
 ├── schemas/                    # Event schema definitions
-├── docs/                       # Additional documentation
+├── formal/                     # Lean proofs and TLA+ models
+├── scripts/                    # Validator harnesses and release checks
+├── docs/                       # Operator guides, papers and reproducible examples
 ├── Dockerfile
 ├── docker-compose.yml
 └── Cargo.toml
@@ -533,35 +583,37 @@ stateset-sequencer/
 | **Admin IP Allowlist** | Optional IP/CIDR restriction on admin and metrics routes, layered on top of admin authentication |
 | **Replay Protection** | Event/command ID deduplication and x402 nonce reservation, both inside the sequencing transaction |
 
-## Cryptographic Guarantees
+## Ordering and verification
 
-1. **Gap-Free Ingest Sequences**: No missing sequence numbers within a stream
-   when it is used only for ingest
-2. **Linearizable Ordering**: Total ordering via PostgreSQL `SELECT FOR UPDATE`
-3. **Verifiable History**: Merkle proofs for event inclusion verification
-4. **Domain Separation**: All hashes include domain separators per VES spec
-5. **Immutable Log**: Append-only event storage with no mutations
+PostgreSQL locks the stream counter during ingestion. Accepted events in an
+ingest-only stream get consecutive sequence numbers. Calling the separate
+`sequence()` range-reservation API can advance the same counter without
+inserting events. The [formal models](formal/README.md) document the scope
+of the ordering proof and how to run it.
 
-The ingest ordering model and Lean proof, including their scope and run commands,
-are in [formal/README.md](formal/README.md). The gap-free ingest claim assumes
-the same stream is not used by the range-reservation `sequence()` API, which
-advances its counter without storing events.
+An agent signature covers the submitted event. A server signature binds the
+operator to a receipt. A Merkle path proves inclusion relative to a trusted
+commitment. In validator mode, verify the certified history and decision
+against the original request and the trusted committee. The
+[protocol yellow paper](docs/papers/0.11.0/yellowpaper.md) walks through
+each verification step.
 
 ## Testing
 
-```bash
-# Unit tests and any integration test that needs no database
-cargo test
+```sh
+# Default server
+cargo test --locked
 
-# Everything, including the database-backed tests
+# Integration tests using a disposable database
 export DATABASE_URL=postgres://user:pass@localhost:5432/stateset_sequencer
-cargo test --tests -- --include-ignored
+SEQUENCER_REQUIRE_DB_TESTS=1 cargo test --locked --features integration --tests -- --include-ignored --test-threads=1
 
-# Run with output
-cargo test -- --nocapture
+# Simulate Byzantine votes and compare the two execution paths
+cargo +1.99.0 test --locked --features commonware-simulation --lib
+python3 scripts/test_commonware.py --execution-parity
 
-# Benchmarks (Criterion; see docs/PERFORMANCE_BENCHMARKS.md for recorded results)
-cargo bench
+# Benchmarks
+cargo bench --locked
 ```
 
 Database-backed tests **skip** when `DATABASE_URL` is unset, and **fail** when
@@ -590,7 +642,7 @@ disabled, Linux capabilities dropped, health probes, and resource limits.
 
 ## Admin CLI
 
-A second binary, `stateset-sequencer-admin`, handles operational tasks. Every
+`stateset-sequencer-admin` handles server operations. Every
 command takes `--database-url` (defaulting to `DATABASE_URL`).
 
 ```bash

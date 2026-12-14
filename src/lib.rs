@@ -23,6 +23,8 @@
 pub mod anchor;
 pub mod api;
 pub mod auth;
+#[cfg(feature = "commonware")]
+pub mod consensus;
 pub mod crypto;
 pub mod domain;
 pub mod grpc;

@@ -1,12 +1,10 @@
-version: '3.8'
-
 services:
   sequencer:
     build:
       context: ..
       dockerfile: stateset-sequencer/Dockerfile
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
@@ -17,7 +15,7 @@ services:
       - PORT=8080
       - MAX_DB_CONNECTIONS=10
       # Local dev auth bootstrap (keeps AUTH_MODE=required but usable out of the box)
-      - BOOTSTRAP_ADMIN_API_KEY=dev_admin_key
+      - BOOTSTRAP_ADMIN_API_KEY=ss_dev_admin_key
       # Payload encryption-at-rest for legacy `events` table
       # WARNING: This is a dev-only test key. Generate a secure 32-byte key for production.
       - PAYLOAD_ENCRYPTION_MODE=required
@@ -43,7 +41,7 @@ services:
   postgres:
     image: postgres:16-alpine
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     environment:
       - POSTGRES_USER=sequencer
       - POSTGRES_PASSWORD=sequencer

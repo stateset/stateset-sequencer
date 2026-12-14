@@ -39,6 +39,9 @@ env:
   STARK_REF: "4209d2623750242d680abc21d13f39ab80791c2b"
 
 jobs:
+  commonware:
+    uses: ./.github/workflows/commonware.yml
+
   formal:
     name: Formal models
     runs-on: ubuntu-latest
@@ -69,6 +72,8 @@ jobs:
           java -XX:+UseParallelGC -cp /tmp/tla2tools.jar tlc2.TLC \
             -config VesReplay.cfg VesReplay.tla
           java -XX:+UseParallelGC -cp /tmp/tla2tools.jar tlc2.TLC \
+            -config VesBatchReservation.cfg VesBatchReservation.tla
+          java -XX:+UseParallelGC -cp /tmp/tla2tools.jar tlc2.TLC \
             -config EntityVersions.cfg EntityVersions.tla
           java -XX:+UseParallelGC -cp /tmp/tla2tools.jar tlc2.TLC \
             -config CommandLockOrder.cfg CommandLockOrder.tla
@@ -88,6 +93,8 @@ jobs:
             -config AuthorizationIsolation.cfg AuthorizationIsolation.tla
           java -XX:+UseParallelGC -cp /tmp/tla2tools.jar tlc2.TLC \
             -config CrashRecovery.cfg CrashRecovery.tla
+          java -XX:+UseParallelGC -cp /tmp/tla2tools.jar tlc2.TLC \
+            -config WalPointInTimeRecovery.cfg WalPointInTimeRecovery.tla
           java -XX:+UseParallelGC -cp /tmp/tla2tools.jar tlc2.TLC \
             -config KeyLifecycle.cfg KeyLifecycle.tla
           java -XX:+UseParallelGC -cp /tmp/tla2tools.jar tlc2.TLC \
@@ -734,11 +741,15 @@ jobs:
   all-checks:
     name: All Checks
     runs-on: ubuntu-latest
-    needs: [formal, node-sdk, python-sdk, lint, test, test-stark, msrv, coverage, security, license-check, benchmark, build, load-smoke]
+    needs: [formal, node-sdk, python-sdk, lint, test, test-stark, msrv, coverage, security, license-check, benchmark, build, load-smoke, commonware]
     if: always()
     steps:
       - name: Check all jobs passed
         run: |
+          if [[ "${{ needs.commonware.result }}" != "success" ]]; then
+            echo "Commonware validator checks failed"
+            exit 1
+          fi
           if [[ "${{ needs.formal.result }}" != "success" ]]; then
             echo "Formal models failed"
             exit 1

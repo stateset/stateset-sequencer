@@ -48,6 +48,32 @@ async fn connect_db() -> Option<sqlx::PgPool> {
     common::connect_test_db(10).await
 }
 
+#[tokio::test]
+#[ignore]
+async fn startup_detects_only_active_api_keys() {
+    use stateset_sequencer::auth::{ApiKeyStore, PgApiKeyStore};
+
+    // Keep the temporary table on a single connection, isolated from other tests.
+    let Some(pool) = common::connect_test_db(1).await else {
+        return;
+    };
+    sqlx::query("CREATE TEMP TABLE api_keys (active BOOLEAN NOT NULL)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let store = PgApiKeyStore::new(pool.clone());
+    assert!(!store.has_any_active().await.unwrap());
+
+    for active in [false, true] {
+        sqlx::query("INSERT INTO pg_temp.api_keys (active) VALUES ($1)")
+            .bind(active)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(store.has_any_active().await.unwrap(), active);
+    }
+}
+
 /// Create full application state for testing.
 async fn create_test_state(pool: sqlx::PgPool) -> AppState {
     let payload_encryption = Arc::new(PayloadEncryption::disabled());

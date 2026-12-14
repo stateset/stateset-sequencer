@@ -288,7 +288,7 @@ docker-compose up -d
 
 ```bash
 # Check anchor status
-curl -H "Authorization: ApiKey dev_admin_key" http://localhost:8080/api/v1/anchor/status
+curl -H "Authorization: ApiKey ss_dev_admin_key" http://localhost:8080/api/v1/anchor/status
 
 # Push events (via CLI)
 cd /home/dom/stateset-icommerce/cli
@@ -297,7 +297,7 @@ node bin/stateset-sync.js push
 
 # Create commitment
 curl -X POST http://localhost:8080/api/v1/commitments \
-  -H "Authorization: ApiKey dev_admin_key" \
+  -H "Authorization: ApiKey ss_dev_admin_key" \
   -H "Content-Type: application/json" \
   -d '{
     "tenant_id": "00000000-0000-0000-0000-000000000001",
@@ -308,12 +308,12 @@ curl -X POST http://localhost:8080/api/v1/commitments \
 
 # Anchor it
 curl -X POST http://localhost:8080/api/v1/anchor \
-  -H "Authorization: ApiKey dev_admin_key" \
+  -H "Authorization: ApiKey ss_dev_admin_key" \
   -H "Content-Type: application/json" \
   -d '{"batch_id": "<batch_id_from_above>"}'
 
 # Verify
-curl -H "Authorization: ApiKey dev_admin_key" http://localhost:8080/api/v1/anchor/<batch_id>/verify
+curl -H "Authorization: ApiKey ss_dev_admin_key" http://localhost:8080/api/v1/anchor/<batch_id>/verify
 ```
 
 ## API Reference

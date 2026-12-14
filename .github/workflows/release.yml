@@ -31,8 +31,9 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
-       (github.event.workflow_run.head_branch == 'master' ||
-        github.event.workflow_run.head_branch == 'main'))
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.head_branch == github.event.repository.default_branch)
     runs-on: ubuntu-latest
     outputs:
       publish_sdks: ${{ steps.existing.outputs.publish_sdks }}
@@ -54,14 +55,17 @@ jobs:
           version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)
           test -n "$version"
           test "$version" != "0.0.0"
-          grep -q "^## \[$version\] - " CHANGELOG.md
+          test "$(awk '/^name = "stateset-sequencer"$/ { getline; print $3 }' Cargo.lock)" = "\"$version\""
+          awk -v header="## [$version] - " 'index($0, header) == 1 { found=1 } END { exit !found }' CHANGELOG.md
           test "$(node -p "require('./cli/package.json').version")" = "$version"
+          test "$(node -p "require('./cli/package-lock.json').version")" = "$version"
+          test "$(node -p "require('./cli/package-lock.json').packages[''].version")" = "$version"
           test "$(sed -n 's/^version = "\([^"]*\)"/\1/p' sdk/python/pyproject.toml | head -1)" = "$version"
           test "$(sed -n 's/^version: \(.*\)/\1/p' charts/stateset-sequencer/Chart.yaml | head -1)" = "$version"
           test "$(sed -n 's/^appVersion: "\([^"]*\)"/\1/p' charts/stateset-sequencer/Chart.yaml | head -1)" = "$version"
-          grep -q "version: $version" docs/openapi.yaml
-          grep -q "version: '$version'" cli/src/agent/mcp.js
-          test "$(grep -c "app.kubernetes.io/version: \"$version\"" k8s/deployment.yaml)" -eq 2
+          test "$(sed -n 's/^  version: //p' docs/openapi.yaml)" = "$version"
+          grep -Fq "serverInfo: { name: 'stateset-sequencer', version: '$version' }" cli/src/agent/mcp.js
+          test "$(grep -Fc "app.kubernetes.io/version: \"$version\"" k8s/deployment.yaml)" -eq 2
           release_sha=$(git rev-parse HEAD)
           if [ -n "$REQUESTED_TAG" ]; then
             test "$REQUESTED_TAG" = "v$version"
@@ -105,6 +109,9 @@ jobs:
                 echo "create_release=true"
               } >> "$GITHUB_OUTPUT"
             fi
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "Manual SDK retries require an existing tag $TAG." >&2
+            exit 1
           else
             {
               echo "publish_sdks=true"
@@ -112,28 +119,30 @@ jobs:
             } >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Download CI-validated binary
+      - name: Download both tested binaries from the same CI run
         if: steps.existing.outputs.create_release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.event.workflow_run.id }}
-        run: gh run download "$RUN_ID" --name stateset-sequencer --dir dist
+        run: |
+          set -euo pipefail
+          for binary in stateset-sequencer ves-validator; do
+            gh run download "$RUN_ID" --name "$binary" --dir "$RUNNER_TEMP/release-$binary"
+          done
 
-      - name: Package release artifact
+      - name: Package and verify both release archives
         if: steps.existing.outputs.create_release == 'true'
         env:
           VERSION: ${{ steps.metadata.outputs.version }}
-        run: |
-          set -euo pipefail
-          chmod +x dist/stateset-sequencer
-          tar -C dist -czf "dist/stateset-sequencer-${VERSION}-x86_64-unknown-linux-gnu.tar.gz" stateset-sequencer
-          sha256sum "dist/stateset-sequencer-${VERSION}-x86_64-unknown-linux-gnu.tar.gz" > "dist/SHA256SUMS"
+        run: bash scripts/package_release.sh
 
       - name: Attest release artifact provenance
         if: steps.existing.outputs.create_release == 'true'
         uses: actions/attest-build-provenance@v4
         with:
-          subject-path: dist/stateset-sequencer-${{ steps.metadata.outputs.version }}-x86_64-unknown-linux-gnu.tar.gz
+          subject-path: |
+            dist/stateset-sequencer-${{ steps.metadata.outputs.version }}-x86_64-unknown-linux-gnu.tar.gz
+            dist/ves-validator-${{ steps.metadata.outputs.version }}-x86_64-unknown-linux-gnu.tar.gz
 
       - name: Create annotated tag when absent
         if: steps.existing.outputs.create_release == 'true'
@@ -157,6 +166,7 @@ jobs:
         run: |
           gh release create "$TAG" \
             dist/stateset-sequencer-*.tar.gz \
+            dist/ves-validator-*.tar.gz \
             dist/SHA256SUMS \
             --verify-tag \
             --generate-notes \

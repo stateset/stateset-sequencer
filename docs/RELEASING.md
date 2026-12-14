@@ -1,12 +1,39 @@
 # Releasing StateSet Sequencer
 
-The automatic sequencer release publishes the server binary and container from
-the same CI-validated commit. Keep the versions in `Cargo.toml`,
-`cli/package.json`, `cli/package-lock.json`, and `sdk/python/pyproject.toml`
-identical, and add the matching dated section to `CHANGELOG.md`.
+The automatic release publishes separate Linux x86-64 archives for
+`stateset-sequencer` and the opt-in [development validator](COMMONWARE.md).
+The container runs the standard server. Both binaries come from the same
+successful CI run. Each archive has its own provenance and checksum in
+`SHA256SUMS`. Check both downloads with `sha256sum --check SHA256SUMS` in
+the directory containing the archives and checksum file.
 
-The automatic release run starts only after every CI job succeeds on the default
-branch. It creates an annotated `v<version>` tag when one is absent and publishes
+CI runs the [Commonware checks](../.github/workflows/commonware.yml)
+alongside the standard server checks. The validator build runs a four-voter
+smoke test and checks the report against the executable digest before
+upload. This archive uses Rust 1.99.0 and the `commonware` feature with
+default features disabled. It excludes the optional STARK compliance
+commands and PQC support. CI tests the full feature build separately.
+To reproduce the validator build locally, run
+
+```sh
+CARGO_PROFILE_RELEASE_OPT_LEVEL=2 CARGO_PROFILE_RELEASE_LTO=false \
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 cargo +1.99.0 build --locked \
+  --release --no-default-features --features commonware --bin ves-validator
+python3 scripts/test_commonware_release_unit.py
+```
+
+For a new version, update `Cargo.toml`, `Cargo.lock`, `cli/package.json`,
+`cli/package-lock.json`, `sdk/python/pyproject.toml`, both chart versions in
+`charts/stateset-sequencer/Chart.yaml`, `docs/openapi.yaml`,
+`cli/src/agent/mcp.js` and both version labels in `k8s/deployment.yaml`.
+Move the release notes under a matching dated heading in `CHANGELOG.md`.
+Merge the reviewed revision through the default branch. Let the release
+workflow create the tag. A tag on a different commit prevents publication
+of the new revision under that version.
+
+The automatic release job requires a successful CI push run from this
+repository's default branch. It checks both archives before creating
+an annotated `v<version>` tag when one is absent and publishes
 the GitHub release with checksums and provenance. SDK registry publication is
 optional and requires a manual `release` workflow dispatch for that existing tag:
 

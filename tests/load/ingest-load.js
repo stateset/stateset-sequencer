@@ -21,7 +21,7 @@ export const options = {
 
 // Constants
 const BASE_URL = __ENV.BASE_URL || 'http://localhost:8080';
-const API_KEY = __ENV.API_KEY || 'dev_admin_key';
+const API_KEY = __ENV.API_KEY || 'ss_dev_admin_key';
 const TENANT_ID = __ENV.TENANT_ID || '00000000-0000-0000-0000-000000000001';
 const STORE_ID = __ENV.STORE_ID || '00000000-0000-0000-0000-000000000001';
 

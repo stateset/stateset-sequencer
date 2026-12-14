@@ -1,0 +1,9 @@
+{
+  "clientSite": "client-west",
+  "voters": [
+    {"ssh": "ves-west",    "site": "west",    "peer": "10.40.0.11:18200", "api": "10.40.0.11:18300"},
+    {"ssh": "ves-east",    "site": "east",    "peer": "10.41.0.11:18200", "api": "10.41.0.11:18300"},
+    {"ssh": "ves-central", "site": "central", "peer": "10.42.0.11:18200", "api": "10.42.0.11:18300"},
+    {"ssh": "ves-north",   "site": "north",   "peer": "10.43.0.11:18200", "api": "10.43.0.11:18300"}
+  ]
+}

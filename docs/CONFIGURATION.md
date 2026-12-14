@@ -66,7 +66,7 @@ needed to boot a dev instance.
 |----------|---------|-------------|
 | `AUTH_MODE` | `required` | `required` or `disabled` |
 | `ALLOW_AUTH_DISABLED` | `false` | Set to `true` to explicitly allow `AUTH_MODE=disabled` |
-| `BOOTSTRAP_ADMIN_API_KEY` | (unset) | Admin API key for bootstrap/dev |
+| `BOOTSTRAP_ADMIN_API_KEY` | (unset) | Initial admin key with the `ss_` prefix. The server stores its hash in PostgreSQL. Unsetting the variable leaves the key active. |
 | `JWT_SECRET` | (unset) | HMAC secret for JWT validation |
 | `JWT_JWKS_JSON` | (unset) | Asymmetric OIDC/JWKS document for externally issued JWTs; every key requires `kid` and `alg`; mutually exclusive with `JWT_SECRET` |
 | `JWT_JWKS_URL` | (unset) | OIDC/JWKS endpoint fetched at startup and refreshed in place; HTTPS is mandatory in production; mutually exclusive with static JWT key settings |

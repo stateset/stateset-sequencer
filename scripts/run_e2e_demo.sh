@@ -257,7 +257,7 @@ INGEST_EVENTS=$(node "$DEMO_DIR/prepare_events.js" "$DEMO_DIR/local_events.json"
 # Send to sequencer
 RESPONSE=$(curl -s -X POST "$SEQUENCER_URL/api/v1/events/ingest" \
     -H "Content-Type: application/json" \
-    -H "Authorization: ApiKey dev_admin_key" \
+    -H "Authorization: ApiKey ss_dev_admin_key" \
     -d "{
         \"agent_id\": \"00000000-0000-0000-0000-000000000001\",
         \"events\": $INGEST_EVENTS
@@ -387,7 +387,7 @@ echo ""
 
 COMMIT_RESPONSE=$(curl -s -X POST "$SEQUENCER_URL/api/v1/commitments" \
     -H "Content-Type: application/json" \
-    -H "Authorization: ApiKey dev_admin_key" \
+    -H "Authorization: ApiKey ss_dev_admin_key" \
     -d "{
         \"tenant_id\": \"$TENANT_ID\",
         \"store_id\": \"$STORE_ID\",
