@@ -327,13 +327,10 @@ impl ApiKeyStore for PgApiKeyStore {
     }
 
     async fn has_any_active(&self) -> Result<bool, AuthError> {
-        let row: Option<(i64,)> =
-            sqlx::query_as("SELECT 1 FROM api_keys WHERE active = TRUE LIMIT 1")
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(|e| backend_unavailable("failed to check active api keys", e))?;
-
-        Ok(row.is_some())
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM api_keys WHERE active)")
+            .fetch_one(&self.pool)
+            .await
+            .map_err(|e| backend_unavailable("failed to check active api keys", e))
     }
 }
 
