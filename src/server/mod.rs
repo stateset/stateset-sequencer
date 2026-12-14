@@ -351,6 +351,17 @@ pub async fn run() -> anyhow::Result<()> {
     )
     .await?;
 
+    // The validator projects the certified order into the same VES tables.
+    // A standalone writer would bypass consensus and desynchronize the node.
+    let validator_database: bool =
+        sqlx::query_scalar("SELECT to_regclass('ves_consensus_blocks') IS NOT NULL")
+            .fetch_one(&pool)
+            .await?;
+    anyhow::ensure!(
+        !validator_database,
+        "This database belongs to ves-validator. Use a separate database for standalone sequencing."
+    );
+
     let read_pool = match &config.read_database_url {
         Some(read_url) => {
             info!("Connecting to PostgreSQL (read replica), max retries: {max_startup_retries}...");

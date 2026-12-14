@@ -117,6 +117,8 @@ pub enum AnchorWorkerMessage {
 
 /// Background anchor worker
 pub struct AnchorWorker {
+    #[cfg(feature = "commonware")]
+    certificate_guard: Option<crate::consensus::anchoring::Guard>,
     config: AnchorWorkerConfig,
     anchor_service: Arc<AnchorService>,
     commitment_engine: Arc<PgVesCommitmentEngine>,
@@ -136,9 +138,17 @@ impl AnchorWorker {
             config,
             anchor_service,
             commitment_engine,
+            #[cfg(feature = "commonware")]
+            certificate_guard: None,
             control_tx,
             control_rx,
         }
+    }
+
+    #[cfg(feature = "commonware")]
+    pub(crate) fn require_certificate(mut self, guard: crate::consensus::anchoring::Guard) -> Self {
+        self.certificate_guard = Some(guard);
+        self
     }
 
     /// Get a sender handle for controlling the worker
@@ -228,6 +238,13 @@ impl AnchorWorker {
                 continue;
             }
 
+            #[cfg(feature = "commonware")]
+            if let Some(guard) = &self.certificate_guard {
+                if let Err(error) = guard.check(commitment, &self.anchor_service).await {
+                    warn!(batch_id = %commitment.batch_id, %error, "deferring uncertified or out-of-order batch");
+                    continue;
+                }
+            }
             match self.anchor_service.anchor_ves_commitment(commitment).await {
                 Ok((tx_hash, _)) if tx_hash == crate::anchor::ALREADY_ANCHORED_TX_HASH => {
                     // The original tx receipt was lost. Start a conservative

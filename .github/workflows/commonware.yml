@@ -1,0 +1,146 @@
+name: Commonware validator
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: commonware-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validator-build:
+    name: Build and test the validator release binary
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # Match the optimization settings used by the four-voter benchmarks.
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "2"
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      VALIDATOR_BIN: target/release/ves-validator
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Install PostgreSQL tools and protoc
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql postgresql-client libpq-dev protobuf-compiler openssl
+      - name: Build the standalone development validator
+        run: cargo build --release --locked --no-default-features --features commonware --bin ves-validator
+      - name: Test release packaging
+        run: python3 scripts/test_commonware_release_unit.py
+      - name: Verify finality and recovery with the exact binary to upload
+        run: |
+          python3 scripts/test_commonware.py --soak 10 1 4 --simplex-profile wan \
+            --soak-report "$RUNNER_TEMP/validator-release.json"
+          python3 scripts/check_commonware_soak.py "$RUNNER_TEMP/validator-release.json" \
+            --binary "$VALIDATOR_BIN" --require-recovery --require-receipt-stages --require-admission-stages
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ves-validator
+          path: target/release/ves-validator
+          if-no-files-found: error
+
+  recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_BUILD_JOBS: "3"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Install PostgreSQL tools and protoc
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql postgresql-client libpq-dev protobuf-compiler openssl openssh-server iproute2 util-linux
+      - name: Test validator, sequencer and simulated Byzantine votes
+        run: cargo test --locked --features commonware-simulation --lib
+      - name: Compare standalone SQL ingestion and Commonware execution
+        run: python3 scripts/test_commonware.py --execution-parity
+      - name: Build the validator
+        run: cargo build --locked --features commonware --bin ves-validator
+      - name: Verify host inventory and SSH deployment on loopback
+        env:
+          VALIDATOR_BIN: target/debug/ves-validator
+        run: |
+          python3 scripts/test_commonware_cluster_unit.py
+          python3 scripts/test_commonware_cluster.py
+          python3 scripts/commonware_outage.py --lab loopback --load 15 2 4 \
+            --outage-voters 2 --simplex-profile wan --peer-profile directed --trace-peers --trace-admission \
+            --crash-postgres pending --output-dir "$RUNNER_TEMP/ves-outage"
+          python3 scripts/check_commonware_outage.py "$RUNNER_TEMP/ves-outage" --binary "$VALIDATOR_BIN" --require-pending \
+            --require-admission-stages --html "$RUNNER_TEMP/ves-outage.html"
+      - name: Verify client failover, partial receipts and offline recovery
+        run: python3 scripts/test_commonware.py --client
+      - name: Retry admissions across certified epoch changes
+        run: python3 scripts/test_commonware.py --client --rotate
+      - name: Verify scoped access and rotate API credentials during consensus
+        run: python3 scripts/test_commonware.py --api-auth --rotate
+      - name: Verify independent validator identities and mutual TLS during handoff
+        run: python3 scripts/test_commonware.py --mtls --rotate
+      - name: Check verified submission benchmark and replica agreement
+        run: |
+          python3 scripts/test_commonware.py --benchmark 4 4 2
+          python3 scripts/test_commonware.py --benchmark 4 4 2 --pipeline
+          python3 scripts/test_commonware.py --benchmark 4 4 2 --pipeline --simplex-profile lan
+          python3 scripts/test_commonware.py --benchmark 4 4 2 --pipeline --simplex-profile wan
+      - name: Check replay protection, certified pruning, re-export and rehydration
+        run: python3 scripts/test_commonware.py --index-recovery --simplex-profile wan
+      - name: Verify mixed decisions, slow projection and durable inbox backpressure
+        run: |
+          python3 scripts/test_commonware_soak_unit.py
+          python3 scripts/test_commonware.py --soak 10 1 4 --simplex-profile wan \
+            --soak-report "$RUNNER_TEMP/ves-soak.json"
+          python3 scripts/check_commonware_soak.py "$RUNNER_TEMP/ves-soak.json" \
+            --binary target/debug/ves-validator --require-recovery --require-receipt-stages --require-admission-stages
+      - name: Test quorum loss over isolated private IPs on supported Linux runners
+        run: |
+          if unshare --user --map-root-user --net true; then
+            python3 scripts/test_commonware.py --private-net
+            python3 scripts/test_commonware.py --private-net --rotate
+            python3 scripts/test_commonware.py --private-net --simplex-profile lan
+            python3 scripts/test_commonware.py --private-net --rotate --simplex-profile lan
+            python3 scripts/test_commonware.py --private-net --rotate --simplex-profile wan
+            if unshare --user --map-root-user --net tc qdisc add dev lo root netem delay 1ms; then
+              python3 scripts/test_commonware.py --private-net --benchmark 4 4 2 --pipeline --peer-network lossy
+              python3 scripts/test_commonware.py --private-net --benchmark 4 4 2 --pipeline --peer-network asymmetric --simplex-profile lan
+              python3 scripts/test_commonware.py --private-net --benchmark 4 4 2 --pipeline --peer-network long-haul --simplex-profile wan
+            else
+              echo "::warning::Peer delay and loss tests require Linux netem"
+            fi
+          else
+            echo "::warning::Private LAN tests require unprivileged network namespaces"
+          fi
+      - name: Check four-node finality, recovery and compliance
+        run: python3 scripts/test_commonware.py --stark
+      - name: Check durable quorum replication through partitions and restarts
+        run: |
+          python3 scripts/test_commonware.py --partition
+          python3 scripts/test_commonware.py --partition --peer-profile directed
+          python3 scripts/test_commonware.py --partition --peer-profile directed-responsive
+      - name: Recover an isolated voter across a live committee change
+        run: python3 scripts/test_commonware.py --partition --rotate
+      - name: Check protected rotation, key retirement and offline epoch verification
+        run: python3 scripts/test_commonware.py --rotate
+      - name: Check continued finality after a failed reshare
+        run: python3 scripts/test_commonware.py --failed-reshare
+      - name: Check governed admission, full restart and replacement quorum
+        run: python3 scripts/test_commonware.py --admit
+      - name: Replace a lost signer before the resting slot returns
+        run: |
+          python3 scripts/test_commonware_replacement_unit.py
+          python3 scripts/test_commonware.py --replace-lost 3 --simplex-profile lan \
+            --replacement-evidence "$RUNNER_TEMP/ves-replacement"
+      - name: Restart an admitted observer before peers accept it
+        run: python3 scripts/test_commonware.py --sync-admitted 1
+      - name: Restart an admitted observer during catch-up
+        run: python3 scripts/test_commonware.py --sync-admitted
+      - name: Replace the bootstrap roster and join through the new validators
+        run: python3 scripts/test_commonware.py --turnover

@@ -12,6 +12,64 @@ suite against PostgreSQL, `cargo audit` and `cargo deny` on every push.
 
 Verifiable Event Sync (VES) v1.0 service for deterministic event ordering, state projection, cryptographic commitments, and zero-knowledge compliance proofs.
 
+For a permissioned network with independent validator databases, see the
+[Commonware Simplex devnet](docs/COMMONWARE.md). The opt-in `ves-validator`
+binary sequences signed VES v2 events and issues verifiable threshold BLS
+receipts. The [submission client](docs/COMMONWARE.md#submit-and-resume-with-the-client)
+collects a signed quorum acknowledgment, verifies each final receipt and
+resumes from saved proofs when a validator goes offline.
+[`submit-many`](docs/COMMONWARE.md#pipeline-independent-submissions) pipelines
+independent requests over pooled connections and reports per-request timings.
+On rotating networks, clients can [retry through a chosen voting epoch](docs/COMMONWARE.md#retry-across-committee-changes)
+after verifying a certified block under the original group key.
+New networks can opt into [live committee rotation](docs/COMMONWARE.md#live-committee-rotation)
+with [encrypted epoch secrets and key retirement](docs/COMMONWARE.md#protect-and-retire-epoch-secrets).
+Governed networks support [quorum-approved validator replacements](docs/COMMONWARE.md#replace-a-validator-after-genesis)
+while preserving the BLS group key. New validators can join through certified
+peers after the entire original roster has left or
+[start from a certified archive](docs/COMMONWARE.md#start-an-observer-from-a-certified-archive).
+The [permanent loss drill](docs/COMMONWARE.md#replace-a-voter-after-losing-its-state)
+removes a signer before nomination and saves the replacement proofs for offline verification.
+For [separate validator hosts](docs/COMMONWARE_PRIVATE_NETWORK.md), generate
+each identity on its own host, assemble signed public records into genesis
+and use mutual TLS 1.3 with role credentials on the private API.
+The [private network tests and benchmark](docs/COMMONWARE_PRIVATE_NETWORK.md#test-private-ips-and-quorum-loss-on-linux)
+exercise quorum loss and measure client-visible finality on separate Linux network namespaces.
+Use [peer network emulation](docs/COMMONWARE_PRIVATE_NETWORK.md#emulate-peer-delay-and-packet-loss)
+to compare timeouts under jitter, packet loss and asymmetric delays.
+The [four-host SSH benchmark](docs/COMMONWARE_SSH_BENCHMARK.md) deploys
+a temporary committee on private hosts, stops and restarts a chosen
+voter, then checks receipt proofs and replica agreement.
+The [continuous outage test](docs/COMMONWARE_SSH_BENCHMARK.md#keep-traffic-running-through-a-voter-outage)
+keeps submitting to all four addresses during each crash and restart.
+It can [repeat a validator and PostgreSQL crash](docs/COMMONWARE_SSH_BENCHMARK.md#repeat-a-validator-and-postgresql-crash)
+and check the recovered ledger and inbox before validator replay.
+See the [sequencer readiness checklist](docs/SEQUENCER_READINESS.md)
+for the differences between modes and how to test a candidate deployment.
+The [sustained load drill](docs/SEQUENCER_READINESS.md#exercise-sustained-load-and-overload)
+measures resource use and tests recovery from a slow database and a full inbox.
+Its [report checker](docs/SEQUENCER_READINESS.md#enforce-sustained-workload-targets)
+recomputes throughput and latency and checks user-defined limits.
+The opt-in [WAN and LAN timing profiles](docs/COMMONWARE.md#choose-simplex-timeouts)
+let Simplex respond sooner to an inactive leader. WAN preserves the
+standard proposal and certification deadlines.
+Operators can also [restrict the local API](docs/COMMONWARE.md#restrict-the-local-api)
+with separate read, submit and admin credentials for each validator.
+They can [monitor finality and replay network partitions](docs/COMMONWARE.md#monitor-finality)
+using the readiness and OpenMetrics endpoints and the local test harness.
+The [Byzantine vote simulations](docs/COMMONWARE.md#simulate-byzantine-votes)
+check that honest validators agree on signed VES events when one peer misbehaves.
+Fixed committees support [encrypted share backups](docs/COMMONWARE.md#back-up-and-recover-a-validator-share).
+Both modes support signed restart checkpoints and
+[database recovery from certified history](docs/COMMONWARE.md#restart-and-database-recovery).
+Validators [move older execution indexes to disk](docs/COMMONWARE.md#execution-index-memory)
+and can [restore a replacement database at startup](docs/COMMONWARE.md#automatic-recovery-at-startup).
+Operators can [prune archived block bodies](docs/COMMONWARE.md#prune-archived-block-bodies)
+from PostgreSQL while retaining the headers and decisions used for receipts.
+Separate workers can prove compliance with STARKs and relay
+certified batches to SetRegistry. The default server continues to use
+standalone PostgreSQL sequencing.
+
 ## Overview
 
 The StateSet Sequencer is the **central truth clock** for distributed commerce systems, bridging AI agents with cryptographically verifiable infrastructure. It implements the complete VES v1.0 protocol specification.

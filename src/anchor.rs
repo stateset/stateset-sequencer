@@ -400,7 +400,10 @@ impl AnchorService {
                                 .connect_http(rpc_url.parse()
                                     .map_err(|e| SequencerError::Internal(format!("Invalid RPC URL: {e}")))?);
                             let contract = IStateSetAnchor::new(registry_address, &provider);
-                            let tx = contract.commitBatch(batch_id, tenant_id, store_id, events_root, prev_state_root, state_root, seq_start, seq_end, leaf_count);
+                            // Bind the signed transaction to the configured network even
+                            // if the RPC endpoint changes between preflight and submission.
+                            let tx = contract.commitBatch(batch_id, tenant_id, store_id, events_root, prev_state_root, state_root, seq_start, seq_end, leaf_count)
+                                .chain_id(config.chain_id);
                             let pending = tx.send().await
                                 .map_err(|e| SequencerError::Internal(format!("Failed to send transaction: {e}")))?;
                             let receipt = pending.get_receipt().await

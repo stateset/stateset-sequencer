@@ -93,7 +93,32 @@ pub(crate) mod merkle {
             ));
         }
 
+        prove_from_levels(leaf_index, leaves[leaf_index], &build_levels(leaves))
+    }
+
+    /// Construct multiple paths without rehashing the tree for each leaf.
+    #[cfg(feature = "commonware")]
+    pub(crate) fn prove_inclusions(
+        indices: &[usize],
+        leaves: &[Hash256],
+    ) -> Result<Vec<MerkleProof>> {
         let levels = build_levels(leaves);
+        indices
+            .iter()
+            .map(|&index| {
+                let leaf = leaves.get(index).ok_or_else(|| {
+                    SequencerError::Internal("leaf_index out of bounds".to_string())
+                })?;
+                prove_from_levels(index, *leaf, &levels)
+            })
+            .collect()
+    }
+
+    fn prove_from_levels(
+        leaf_index: usize,
+        leaf: Hash256,
+        levels: &[Vec<Hash256>],
+    ) -> Result<MerkleProof> {
         let mut proof_path = Vec::with_capacity(levels.len().saturating_sub(1));
 
         let mut idx = leaf_index;
@@ -107,7 +132,7 @@ pub(crate) mod merkle {
             idx /= 2;
         }
 
-        Ok(MerkleProof::new(leaves[leaf_index], proof_path, leaf_index))
+        Ok(MerkleProof::new(leaf, proof_path, leaf_index))
     }
 
     /// Verify that `leaf` is included under `root` given `proof`.
@@ -699,56 +724,19 @@ impl PgVesCommitmentEngine {
             sequence_range,
         });
 
-        sqlx::query(
-            r#"
-            INSERT INTO ves_commitments (
-                batch_id,
-                tenant_id,
-                store_id,
-                ves_version,
-                tree_depth,
-                leaf_count,
-                padded_leaf_count,
-                merkle_root,
-                prev_state_root,
-                new_state_root,
-                sequence_start,
-                sequence_end,
-                committed_at,
-                chain_id,
-                chain_tx_hash,
-                chain_block_number,
-                anchored_at
-            ) VALUES (
-                $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17
-            )
-            "#,
-        )
-        .bind(commitment.batch_id)
-        .bind(commitment.tenant_id.0)
-        .bind(commitment.store_id.0)
-        .bind(commitment.ves_version as i32)
-        .bind(commitment.tree_depth as i32)
-        .bind(commitment.leaf_count as i32)
-        .bind(commitment.padded_leaf_count as i32)
-        .bind(&commitment.merkle_root[..])
-        .bind(&commitment.prev_state_root[..])
-        .bind(&commitment.new_state_root[..])
-        .bind(commitment.sequence_range.0 as i64)
-        .bind(commitment.sequence_range.1 as i64)
-        .bind(commitment.committed_at)
-        .bind(commitment.chain_id.map(|v| v as i32))
-        .bind(commitment.chain_tx_hash.map(|h| h.to_vec()))
-        .bind(commitment.chain_block_number.map(|v| v as i64))
-        .bind(commitment.anchored_at)
-        .execute(&mut *tx)
-        .await?;
-
+        Self::insert_commitment(&mut *tx, &commitment).await?;
         tx.commit().await?;
         Ok(commitment)
     }
 
     pub async fn store_commitment(&self, commitment: &VesBatchCommitment) -> Result<()> {
+        Self::insert_commitment(&self.pool, commitment).await
+    }
+
+    pub(crate) async fn insert_commitment<'a>(
+        executor: impl sqlx::Executor<'a, Database = Postgres>,
+        commitment: &VesBatchCommitment,
+    ) -> Result<()> {
         sqlx::query(
             r#"
             INSERT INTO ves_commitments (
@@ -791,7 +779,7 @@ impl PgVesCommitmentEngine {
         .bind(commitment.chain_tx_hash.map(|h| h.to_vec()))
         .bind(commitment.chain_block_number.map(|v| v as i64))
         .bind(commitment.anchored_at)
-        .execute(&self.pool)
+        .execute(executor)
         .await?;
 
         Ok(())

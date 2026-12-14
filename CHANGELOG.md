@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-14
+
+### Added
+
+- Opt-in Commonware Simplex development validator with quorum admission,
+  verifiable final receipts, PostgreSQL recovery and committee rotation.
+- Four-voter load, outage, database recovery and validator replacement
+  drills with offline report checks and separate admission timings.
+- A separate Linux validator archive with a checksum and provenance.
+  CI now requires the validator checks before releasing either binary.
+
+### Changed
+
+- Admission clients try a waiting validator immediately after a failed
+  probe and retain a head start for a responsive primary. TLS API sockets
+  send small acknowledgments without waiting for another TCP acknowledgment.
+- Grouped receipt lookups now spend more of the retry interval waiting
+  for delivery on the validator. Fixed committees can opt into faster
+  reconnects with one dialer per pair using `directed-responsive`.
+- Updated the locked TLS, QUIC, URL and JSON dependencies and moved
+  ML-DSA signing to the stable 0.1 API.
+
 ## [0.10.1] - 2026-09-23
 
 ### Added

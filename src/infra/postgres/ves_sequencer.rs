@@ -726,7 +726,8 @@ impl<R: AgentKeyRegistry> VesSequencer<R> {
     }
 
     fn validate_payload_encrypted(
-        &self,
+        strict_format: bool,
+        security_profile: &str,
         event_id: Uuid,
         encrypted: &PayloadEncrypted,
     ) -> Option<VesRejectedEvent> {
@@ -745,7 +746,6 @@ impl<R: AgentKeyRegistry> VesSequencer<R> {
             message,
         };
 
-        let strict_format = self.strict_format_validation;
         let decode_base64 =
             |field: &str, value: &str| -> std::result::Result<Vec<u8>, VesRejectedEvent> {
                 let bytes = base64_url_decode(value)
@@ -816,7 +816,7 @@ impl<R: AgentKeyRegistry> VesSequencer<R> {
         };
         if let Err(error) = crate::crypto::pqc_encrypt::validate_wrap_scheme_for_profile(
             &encrypted_value,
-            &self.security_profile,
+            security_profile,
         ) {
             return Some(reject("payload_encrypted", error.to_string()));
         }
@@ -904,9 +904,14 @@ impl<R: AgentKeyRegistry> VesSequencer<R> {
         None
     }
 
-    /// Validate an event per VES v1.0 Section 9
-    async fn validate_event(&self, event: &VesEventEnvelope) -> Option<VesRejectedEvent> {
-        if self.require_signed_execution_controls && event.ves_version != 2 {
+    /// Structural checks shared by standalone ingestion and deterministic replay.
+    pub(crate) fn validate_envelope(
+        event: &VesEventEnvelope,
+        require_signed_execution_controls: bool,
+        strict: bool,
+        profile: &str,
+    ) -> Option<VesRejectedEvent> {
+        if require_signed_execution_controls && event.ves_version != 2 {
             return Some(VesRejectedEvent {
                 event_id: event.event_id,
                 reason: VesRejectionReason::UnsupportedVersion,
@@ -1007,7 +1012,8 @@ impl<R: AgentKeyRegistry> VesSequencer<R> {
 
         if event.payload_kind == PayloadKind::Encrypted {
             if let Some(ref encrypted) = event.payload_encrypted {
-                if let Some(rejection) = self.validate_payload_encrypted(event.event_id, encrypted)
+                if let Some(rejection) =
+                    Self::validate_payload_encrypted(strict, profile, event.event_id, encrypted)
                 {
                     return Some(rejection);
                 }
@@ -1036,6 +1042,19 @@ impl<R: AgentKeyRegistry> VesSequencer<R> {
             });
         }
 
+        None
+    }
+
+    /// Validate an event per VES v1.0 Section 9
+    async fn validate_event(&self, event: &VesEventEnvelope) -> Option<VesRejectedEvent> {
+        if let Some(reason) = Self::validate_envelope(
+            event,
+            self.require_signed_execution_controls,
+            self.strict_format_validation,
+            &self.security_profile,
+        ) {
+            return Some(reason);
+        }
         // 3. Lookup agent key
         let lookup =
             AgentKeyLookup::new(&event.tenant_id, &event.source_agent_id, event.agent_key_id);
@@ -1127,43 +1146,15 @@ impl<R: AgentKeyRegistry> VesSequencer<R> {
         None
     }
 
-    async fn store_event_tx(
+    // Both the standalone writer (one candidate at a time) and finalized
+    // blocks use the same column encodings. The caller decides whether a
+    // duplicate is a replay or an invariant violation.
+    async fn store_events_tx(
         &self,
         tx: &mut Transaction<'_, Postgres>,
-        event: &SequencedVesEvent,
-    ) -> Result<bool> {
-        let env = &event.envelope;
-
-        // Parse created_at from string to DateTime (for database storage)
-        let created_at_dt = chrono::DateTime::parse_from_rfc3339(&env.created_at)
-            .map(|dt| dt.with_timezone(&Utc))
-            .map_err(|e| {
-                SequencerError::SchemaValidation(format!("created_at must be RFC3339: {}", e))
-            })?;
-        let sequenced_at_dt = env.sequenced_at.unwrap_or_else(Utc::now);
-
-        let event_signing_hash = event.compute_signing_hash();
-        let sequence_number = Self::encode_sequence(event.sequence_number())?;
-        let base_version = env.base_version.map(Self::encode_sequence).transpose()?;
-
-        // Serialize payload or encrypted payload
-        let (payload_json, encrypted_json) = if env.is_plaintext() {
-            (
-                env.payload
-                    .as_ref()
-                    .map(|p| serde_json::to_value(p).unwrap_or_default()),
-                None::<serde_json::Value>,
-            )
-        } else {
-            (
-                None,
-                env.payload_encrypted
-                    .as_ref()
-                    .map(|p| serde_json::to_value(p).unwrap_or_default()),
-            )
-        };
-
-        let result = sqlx::query(
+        events: &[SequencedVesEvent],
+    ) -> Result<u64> {
+        let mut insert = sqlx::QueryBuilder::new(
             r#"
             INSERT INTO ves_events (
                 event_id, command_id, ves_version,
@@ -1176,101 +1167,134 @@ impl<R: AgentKeyRegistry> VesSequencer<R> {
                 agent_signature,
                 sequence_number, base_version,
                 agent_signature_scheme, agent_signature_bundle
-            ) VALUES (
-                $1, $2, $3,
-                $4, $5,
-                $6, $7,
-                $8, $9, $10,
-                $11, $12, $13,
-                $14, $15, $16,
-                $17, $18, $19,
-                $20,
-                $21, $22,
-                $23, $24
-            )
-            ON CONFLICT (event_id) DO NOTHING
-            "#,
-        )
-        .bind(env.event_id)
-        .bind(env.command_id)
-        .bind(env.ves_version as i32)
-        .bind(env.tenant_id.0)
-        .bind(env.store_id.0)
-        .bind(env.source_agent_id.0)
-        .bind(env.agent_key_id.as_u32() as i32)
-        .bind(env.entity_type.as_str())
-        .bind(&env.entity_id)
-        .bind(env.event_type.as_str())
-        .bind(created_at_dt)
-        .bind(&env.created_at)
-        .bind(sequenced_at_dt)
-        .bind(env.payload_kind.as_u32() as i32)
-        .bind(payload_json)
-        .bind(encrypted_json)
-        .bind(env.payload_plain_hash.as_slice())
-        .bind(env.payload_cipher_hash.as_slice())
-        .bind(event_signing_hash.as_slice())
-        .bind(env.agent_signature.as_slice())
-        .bind(sequence_number)
-        .bind(base_version)
-        .bind(env.agent_signature_scheme.unwrap_or(0) as i16)
-        .bind(
-            env.agent_signature_bundle
-                .as_ref()
-                .and_then(|b| serde_json::to_vec(b).ok()),
-        )
-        .execute(&mut **tx)
-        .await?;
+            ) VALUES "#,
+        );
+        for (index, event) in events.iter().enumerate() {
+            let env = &event.envelope;
 
-        Ok(result.rows_affected() == 1)
+            // Parse created_at from string to DateTime (for database storage)
+            let created_at_dt = chrono::DateTime::parse_from_rfc3339(&env.created_at)
+                .map(|dt| dt.with_timezone(&Utc))
+                .map_err(|e| {
+                    SequencerError::SchemaValidation(format!("created_at must be RFC3339: {}", e))
+                })?;
+            let sequenced_at_dt = env.sequenced_at.unwrap_or_else(Utc::now);
+
+            let event_signing_hash = event.compute_signing_hash();
+            let sequence_number = Self::encode_sequence(event.sequence_number())?;
+            let base_version = env.base_version.map(Self::encode_sequence).transpose()?;
+
+            // Serialize payload or encrypted payload
+            let (payload_json, encrypted_json) = if env.is_plaintext() {
+                (
+                    env.payload
+                        .as_ref()
+                        .map(|p| serde_json::to_value(p).unwrap_or_default()),
+                    None::<serde_json::Value>,
+                )
+            } else {
+                (
+                    None,
+                    env.payload_encrypted
+                        .as_ref()
+                        .map(|p| serde_json::to_value(p).unwrap_or_default()),
+                )
+            };
+
+            if index > 0 {
+                insert.push(", ");
+            }
+            insert.push("(");
+            insert
+                .separated(", ")
+                .push_bind(env.event_id)
+                .push_bind(env.command_id)
+                .push_bind(env.ves_version as i32)
+                .push_bind(env.tenant_id.0)
+                .push_bind(env.store_id.0)
+                .push_bind(env.source_agent_id.0)
+                .push_bind(env.agent_key_id.as_u32() as i32)
+                .push_bind(env.entity_type.as_str())
+                .push_bind(&env.entity_id)
+                .push_bind(env.event_type.as_str())
+                .push_bind(created_at_dt)
+                .push_bind(&env.created_at)
+                .push_bind(sequenced_at_dt)
+                .push_bind(env.payload_kind.as_u32() as i32)
+                .push_bind(payload_json)
+                .push_bind(encrypted_json)
+                .push_bind(env.payload_plain_hash.as_slice())
+                .push_bind(env.payload_cipher_hash.as_slice())
+                .push_bind(event_signing_hash.to_vec())
+                .push_bind(env.agent_signature.as_slice())
+                .push_bind(sequence_number)
+                .push_bind(base_version)
+                .push_bind(env.agent_signature_scheme.unwrap_or(0) as i16)
+                .push_bind(
+                    env.agent_signature_bundle
+                        .as_ref()
+                        .and_then(|b| serde_json::to_vec(b).ok()),
+                );
+            insert.push(")");
+        }
+        insert.push(" ON CONFLICT (event_id) DO NOTHING");
+        let result = insert
+            .build()
+            .persistent(events.len() == 1)
+            .execute(&mut **tx)
+            .await?;
+        Ok(result.rows_affected())
     }
 
-    async fn store_receipt_tx(
+    async fn store_receipts_tx(
         &self,
         tx: &mut Transaction<'_, Postgres>,
-        receipt: &VesSequencerReceipt,
-    ) -> Result<()> {
-        let sequence_number = Self::encode_sequence(receipt.sequence_number)?;
-        // `ON CONFLICT DO NOTHING` rather than `WHERE NOT EXISTS`: the latter is
-        // not atomic against a concurrent inserter (both transactions can see
-        // "not exists" and both attempt the insert), and since `event_id` is the
-        // PK the loser would then abort with a duplicate-key error, rolling back
-        // the entire ingest transaction. The upsert makes a redundant insert a
-        // benign no-op.
-        sqlx::query(
+        receipts: &[VesSequencerReceipt],
+    ) -> Result<u64> {
+        let sequences = receipts
+            .iter()
+            .map(|receipt| Self::encode_sequence(receipt.sequence_number))
+            .collect::<Result<Vec<_>>>()?;
+        let mut insert = sqlx::QueryBuilder::new(
             r#"
             INSERT INTO ves_sequencer_receipts (
                 event_id, sequencer_id, sequence_number, sequenced_at, receipt_hash,
                 sequencer_signature, sequencer_key_version,
                 receipt_signature_scheme, receipt_signature_bundle
-            )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-            ON CONFLICT (event_id) DO NOTHING
-            "#,
-        )
-        .bind(receipt.event_id)
-        .bind(receipt.sequencer_id)
-        .bind(sequence_number)
-        .bind(receipt.sequenced_at)
-        .bind(receipt.receipt_hash.as_slice())
-        .bind(
-            receipt
-                .sequencer_signature
-                .as_ref()
-                .map(|sig| sig.as_slice()),
-        )
-        .bind(receipt.sequencer_key_version as i32)
-        .bind(receipt.receipt_signature_scheme as i16)
-        .bind(
-            receipt
-                .receipt_signature_bundle
-                .as_ref()
-                .and_then(|b| serde_json::to_vec(b).ok()),
-        )
-        .execute(&mut **tx)
-        .await?;
-
-        Ok(())
+            ) "#,
+        );
+        insert.push_values(
+            receipts.iter().zip(sequences),
+            |mut row, (receipt, sequence_number)| {
+                row.push_bind(receipt.event_id)
+                    .push_bind(receipt.sequencer_id)
+                    .push_bind(sequence_number)
+                    .push_bind(receipt.sequenced_at)
+                    .push_bind(receipt.receipt_hash.as_slice())
+                    .push_bind(
+                        receipt
+                            .sequencer_signature
+                            .as_ref()
+                            .map(|sig| sig.as_slice()),
+                    )
+                    .push_bind(receipt.sequencer_key_version as i32)
+                    .push_bind(receipt.receipt_signature_scheme as i16)
+                    .push_bind(
+                        receipt
+                            .receipt_signature_bundle
+                            .as_ref()
+                            .and_then(|b| serde_json::to_vec(b).ok()),
+                    );
+            },
+        );
+        // Atomic even when two standalone writers race to insert a receipt.
+        insert.push(" ON CONFLICT (event_id) DO NOTHING");
+        let result = insert
+            .build()
+            .persistent(receipts.len() == 1)
+            .execute(&mut **tx)
+            .await?;
+        Ok(result.rows_affected())
     }
 
     async fn existing_event_owns_command_reservation_tx(
@@ -1445,6 +1469,99 @@ impl<R: AgentKeyRegistry> VesSequencer<R> {
             receipt_signature_scheme,
             receipt_signature_bundle,
         }
+    }
+
+    /// Project the accepted events of one finalized block in consensus order.
+    /// A conflicting local writer must stop the validator. The caller rolls
+    /// back the entire block on any error, including a partial insert.
+    #[cfg(feature = "commonware")]
+    pub(crate) async fn project_finalized(
+        &self,
+        tx: &mut Transaction<'_, Postgres>,
+        events: &[SequencedVesEvent],
+    ) -> Result<()> {
+        use std::collections::BTreeMap;
+
+        if events.is_empty() {
+            return Ok(());
+        }
+        let conflict = |message: &str| SequencerError::InvariantViolation {
+            invariant: "consensus_projection".into(),
+            message: message.into(),
+        };
+        let mut streams = BTreeMap::new();
+        let mut versions = BTreeMap::new();
+        let mut commands = Vec::new();
+        for event in events {
+            let env = &event.envelope;
+            let stream = (env.tenant_id.0, env.store_id.0);
+            let sequence = event.sequence_number();
+            let previous = sequence
+                .checked_sub(1)
+                .ok_or_else(|| conflict("missing or zero finalized sequence"))?;
+            let (_, last) = streams.entry(stream).or_insert((previous, previous));
+            if *last != previous {
+                return Err(conflict("noncontiguous finalized stream"));
+            }
+            *last = sequence;
+            if let Some(command) = env.command_id {
+                commands.push((stream, command));
+            }
+            // PostgreSQL cannot upsert the same entity twice in one statement.
+            *versions
+                .entry((stream, env.entity_type.as_str(), env.entity_id.as_str()))
+                .or_insert(0i64) += 1;
+        }
+        // Lock each stream once, in a consistent order, before any inserts.
+        for (&(tenant, store), &(expected, _)) in &streams {
+            let head = self
+                .lock_sequence_counter(tx, &TenantId(tenant), &StoreId(store))
+                .await?;
+            if head != expected {
+                return Err(conflict("local sequence differs from finalized log"));
+            }
+        }
+        if self.store_events_tx(tx, events).await? != events.len() as u64 {
+            return Err(conflict("finalized event already exists"));
+        }
+        if !commands.is_empty() {
+            let mut insert = sqlx::QueryBuilder::new(
+                "INSERT INTO ves_command_dedupe (tenant_id, store_id, command_id) ",
+            );
+            insert.push_values(commands, |mut row, ((tenant, store), command)| {
+                row.push_bind(tenant).push_bind(store).push_bind(command);
+            });
+            insert.build().persistent(false).execute(&mut **tx).await?;
+        }
+        let receipts = events
+            .iter()
+            .map(|event| self.generate_receipt(event))
+            .collect::<Vec<_>>();
+        if self.store_receipts_tx(tx, &receipts).await? != events.len() as u64 {
+            return Err(conflict("finalized receipt already exists"));
+        }
+
+        let mut insert = sqlx::QueryBuilder::new(
+            "INSERT INTO entity_versions (tenant_id, store_id, entity_type, entity_id, version, updated_at) ",
+        );
+        insert.push_values(versions, |mut row, (((tenant, store), kind, id), count)| {
+            row.push_bind(tenant)
+                .push_bind(store)
+                .push_bind(kind)
+                .push_bind(id)
+                .push_bind(count)
+                .push("NOW()");
+        });
+        insert.push(
+            " ON CONFLICT (tenant_id, store_id, entity_type, entity_id) DO UPDATE SET
+                version = entity_versions.version + EXCLUDED.version, updated_at = NOW()",
+        );
+        insert.build().persistent(false).execute(&mut **tx).await?;
+        for ((tenant, store), (_, last)) in streams {
+            self.set_sequence_counter(tx, &TenantId(tenant), &StoreId(store), last)
+                .await?;
+        }
+        Ok(())
     }
 
     /// Ingest a batch of VES events
@@ -1690,7 +1807,10 @@ impl<R: AgentKeyRegistry> VesSequencer<R> {
                     })?;
             let sequenced = SequencedVesEvent::new(event, next_seq);
 
-            let inserted = self.store_event_tx(&mut tx, &sequenced).await?;
+            let inserted = self
+                .store_events_tx(&mut tx, std::slice::from_ref(&sequenced))
+                .await?
+                == 1;
             if !inserted {
                 let replay = self.classify_replay(&mut tx, &sequenced.envelope).await?;
                 if let Some(cmd_id) = sequenced.envelope.command_id {
@@ -1729,7 +1849,8 @@ impl<R: AgentKeyRegistry> VesSequencer<R> {
             }
 
             let receipt = self.generate_receipt(&sequenced);
-            self.store_receipt_tx(&mut tx, &receipt).await?;
+            self.store_receipts_tx(&mut tx, std::slice::from_ref(&receipt))
+                .await?;
 
             // Bump entity version for state root consistency
             Self::bump_entity_version_tx(&mut tx, &sequenced).await?;

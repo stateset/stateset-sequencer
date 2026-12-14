@@ -13,6 +13,8 @@ use crate::domain::Hash256;
 use crate::infra::{PgVesComplianceProofStore, SequencerError, VesComplianceEventInputs};
 
 const PROOF_TYPE: &str = "stark-compliance";
+#[cfg(feature = "commonware")]
+pub(crate) const SEALED_PROOF_TYPE: &str = "ves-sealed-stark-v1";
 
 #[derive(Debug, Clone)]
 pub struct ProofWorkerConfig {
@@ -97,6 +99,24 @@ pub fn spawn_proof_worker(
     config: ProofWorkerConfig,
     store: Arc<PgVesComplianceProofStore>,
 ) -> (JoinHandle<()>, mpsc::Sender<ProofWorkerMessage>) {
+    spawn_worker(config, store, PROOF_TYPE)
+}
+
+/// The validator additionally retains the opening in the encrypted proof
+/// record. Only a key holder can export it for an independent payload check.
+#[cfg(feature = "commonware")]
+pub(crate) fn spawn_validator_proof_worker(
+    config: ProofWorkerConfig,
+    store: Arc<PgVesComplianceProofStore>,
+) -> (JoinHandle<()>, mpsc::Sender<ProofWorkerMessage>) {
+    spawn_worker(config, store, SEALED_PROOF_TYPE)
+}
+
+fn spawn_worker(
+    config: ProofWorkerConfig,
+    store: Arc<PgVesComplianceProofStore>,
+    proof_type: &'static str,
+) -> (JoinHandle<()>, mpsc::Sender<ProofWorkerMessage>) {
     let (control_tx, mut control_rx) = mpsc::channel(1);
     let task = tokio::spawn(async move {
         let policy_hash =
@@ -108,7 +128,7 @@ pub fn spawn_proof_worker(
                 _ = interval.tick() => {
                     let candidates = match store
                         .list_unproved_plaintext_events(
-                            PROOF_TYPE,
+                            proof_type,
                             ves_stark_verifier::PROOF_VERSION,
                             &policy_hash,
                             config.batch_size,
@@ -123,7 +143,7 @@ pub fn spawn_proof_worker(
                     };
 
                     for event in candidates {
-                        if let Err(e) = process_event(&config, &store, &policy_hash, event).await {
+                        if let Err(e) = process_event(&config, &store, &policy_hash, event, proof_type).await {
                             error!(error = %e, "proof worker could not persist job outcome");
                         }
                     }
@@ -145,6 +165,7 @@ async fn process_event(
     store: &PgVesComplianceProofStore,
     policy_hash: &Hash256,
     event: VesComplianceEventInputs,
+    proof_type: &'static str,
 ) -> Result<(), SequencerError> {
     let event_id = event.event_id;
     let Some(payload) = event.payload.as_ref() else {
@@ -167,11 +188,7 @@ async fn process_event(
     let policy = ves_stark_prover::Policy::from_public_inputs(&config.policy_id, &policy_params)
         .map_err(|e| config_error(&format!("invalid configured policy: {e}")))?;
     if !policy.validate_amount(amount) {
-        let reason = format!(
-            "amount {amount} does not satisfy {} with limit {}",
-            policy.policy_id(),
-            policy.limit()
-        );
+        let reason = format!("amount does not satisfy {}", policy.policy_id());
         warn!(%event_id, %reason, "event is not compliant; no proof generated");
         return store
             .record_worker_not_compliant(event_id, policy_hash, &reason)
@@ -213,8 +230,22 @@ async fn process_event(
         for (index, limb) in proof.witness_commitment.iter().enumerate() {
             commitment[index * 8..(index + 1) * 8].copy_from_slice(&limb.to_be_bytes());
         }
+        let bytes = proof.proof_bytes;
+        #[cfg(feature = "commonware")]
+        let bytes = if proof_type == SEALED_PROOF_TYPE {
+            // Private record v1. The raw proof and its 128-bit opening are
+            // encrypted and authenticated together by the existing store.
+            let mut record = Vec::with_capacity(16 + bytes.len());
+            for limb in witness.salt {
+                record.extend(limb.to_be_bytes());
+            }
+            record.extend(bytes);
+            record
+        } else {
+            bytes
+        };
         Ok(GeneratedProof {
-            bytes: proof.proof_bytes,
+            bytes,
             witness_commitment: commitment,
             public_inputs: prove_inputs,
         })
@@ -265,7 +296,7 @@ async fn process_event(
             &event.tenant_id,
             &event.store_id,
             event_id,
-            PROOF_TYPE,
+            proof_type,
             ves_stark_verifier::PROOF_VERSION,
             &config.policy_id,
             config.policy_params.clone(),

@@ -849,6 +849,11 @@ mod tests {
                     stringify!($field)
                 );
                 params.$field = $original;
+                assert_eq!(
+                    compute_event_signing_hash(&params),
+                    base,
+                    stringify!($field)
+                );
             }};
         }
         changed!(ves_version, 2, 1);

@@ -443,9 +443,9 @@ async fn postgres_ves_two_event_batch_version_matrix() {
                 make_optional_input(&fixture, 0, "matrix-first", commands[0], first_base),
                 make_optional_input(&fixture, 0, "matrix-second", commands[1], second_base),
             ];
-            let first_ok = first_base.map_or(true, |base| base == 0);
+            let first_ok = first_base.is_none_or(|base| base == 0);
             let second_actual = u64::from(first_ok);
-            let second_ok = second_base.map_or(true, |base| base == second_actual);
+            let second_ok = second_base.is_none_or(|base| base == second_actual);
             let accepted = [first_ok, second_ok];
             let actual_versions = [0, second_actual];
             let expected_head = u64::from(first_ok) + u64::from(second_ok);
